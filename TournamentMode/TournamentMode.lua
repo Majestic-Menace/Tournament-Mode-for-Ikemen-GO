@@ -2214,6 +2214,32 @@ end
 -- engine's start.f_remapAI): a team with more than one human gives each of
 -- them their OWN member of the team (the CPU partners stay AI).
 function f_tournamentTeamFightControl(t)
+    if type(f_applyPvcpuLockNow) == "function" then f_applyPvcpuLockNow() end
+    do
+        -- PLAYER vs PLAYER: each side uses the controller shown for it in
+        -- "Select input keys:" (the left number for the left char). The engine
+        -- remaps the slots itself when the fight starts, so the assignment
+        -- has to be re-applied here (this hook runs after it).
+        local fs = type(tournament) == "table" and tournament.fightSides or nil
+        local bothHuman = false
+        if type(fs) == "table" and fs[1] ~= nil and fs[2] ~= nil
+            and type(f_isPlayerParticipant) == "function" then
+            bothHuman = f_isPlayerParticipant(fs[1]) and f_isPlayerParticipant(fs[2])
+        end
+        if bothHuman and type(remapInput) == "function" then
+            local iL, iR = f_stepSideInputs()
+            if iL then pcall(remapInput, 1, iL) end
+            if iR then pcall(remapInput, 2, iR) end
+            -- Defensiva: garante que NENHUM dos dois lados ficou travado
+            -- em AI (resquicio de um pvcpuLock anterior que sobreviveu) e
+            -- que o pvcpuLock nao continue aplicando remap por cima.
+            if type(tournament) == "table" then tournament.pvcpuLock = nil end
+            if type(setCom) == "function" then
+                pcall(setCom, 1, 0)
+                pcall(setCom, 2, 0)
+            end
+        end
+    end
     do
         local fc = type(tournament) == "table" and tournament.fightHumanSides or nil
         if type(fc) ~= "table" then return end
@@ -2306,6 +2332,11 @@ end
 if type(hook) == "table" and type(hook.add) == "function" then
     f_installTournamentLifebarIdHook()
     f_installTournamentTeamControlHook()
+    -- Keep PvCPU controller lock alive every frame of the match (engine can
+    -- reset remapInput after launchFight / between rounds).
+    pcall(hook.add, "loop", "tournamentPvcpuInputLock", function()
+        if type(f_applyPvcpuLockNow) == "function" then f_applyPvcpuLockNow() end
+    end)
 else
     -- Defer: try again when versus hook installs / first fight launches
     local _prevInstallVs = f_installTournamentVsIds
@@ -6765,13 +6796,16 @@ end
 -- queueCharPreload stages it in background (pumped by entry blocks and the
 -- per-frame ticks below); bounded retries, then false. NO sffNew anywhere.
 -- (Global: loader fallback below.)
-function f_loadCharPortrait9000(charPath)
+function f_loadCharPortrait9000(charPath, charRef)
     if type(charPath) ~= "string" or charPath == "" then return nil end
     local key = string.lower(charPath)
     local hit = tournamentPortrait9000Cache[key]
     if hit ~= nil then return hit or nil end
     local ref = nil
-    if type(f_resolveCharRefFromPath) == "function" then
+    -- The participant's own ref wins over the path lookup (same source as
+    -- the cell art / the fight).
+    if charRef ~= nil then ref = charRef end
+    if ref == nil and type(f_resolveCharRefFromPath) == "function" then
         local okR2, r2 = pcall(f_resolveCharRefFromPath, charPath)
         if okR2 then ref = r2 end
     end
@@ -6945,7 +6979,7 @@ local function f_loadCharPortrait(participant)
     -- No cell art (e.g. cell-mates of multi-char slots): fall back to the
     -- char's own 9000,0 instead of an empty cell.
     if type(f_loadCharPortrait9000) == "function" then
-        local ok9, a9 = pcall(f_loadCharPortrait9000, realPath)
+        local ok9, a9 = pcall(f_loadCharPortrait9000, realPath, f_participantCharRef(participant))
         if ok9 and a9 and type(a9) == "userdata" then
             tournament.portraitCache[participantId] = a9
             f_portraitCellPathDebug(participantId, "9000 store-hit (no cell art)")
@@ -7955,16 +7989,26 @@ function f_confirmSideDown(side)
     end
     -- 4) Joystick helper used elsewhere in menus (when main.t_cmd is nil).
     if type(f_joystickCmdDown) == "function" then
+        -- Em PvP, o fallback "qualquer joypad confirma o lado 1" e o bug do
+        -- palco: o input 2 aperta o A do joypad dele, e f_joystickCmdDown
+        -- (sem side) retorna true; side == 1 aceita e confirma o P1. No
+        -- MESMO frame o PE.c2 tambem dispara pelo caminho especifico,
+        -- marcando o P2 -> allConfirmed = true -> avanca direto pro stage.
+        -- So usar o fallback em single-player (PvCPU), onde faz sentido.
+        local isPvp = (type(f_paletteStepTwoHumans) == "function"
+            and f_paletteStepTwoHumans())
         for _, b in ipairs(buttons) do
             local okJ, jv = pcall(f_joystickCmdDown, b, side)
             if okJ and jv then
                 if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
                 return true
             end
-            okJ, jv = pcall(f_joystickCmdDown, b)
-            if okJ and jv and side == 1 then
-                if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
-                return true
+            if side == 1 and not isPvp then
+                okJ, jv = pcall(f_joystickCmdDown, b)
+                if okJ and jv then
+                    if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
+                    return true
+                end
             end
         end
     end
@@ -8970,7 +9014,161 @@ function f_drawBigPortraitPair(pair, x, y, facing)
     pcall(animDraw, big)
 end
 
+-- Weak: participant table -> the ref value already verified against its path.
+-- (External on purpose: nothing extra gets serialized into the save.)
+tournamentRefVerified = tournamentRefVerified or setmetatable({}, { __mode = "k" })
+
+-- "05 - Marvel\\BlackHeart\\BlackHeart.def" and "chars/05 - marvel/blackheart/blackheart.def"
+-- compare equal.
+function f_normalizeCharKey(path)
+    if type(path) ~= "string" or path == "" then return nil end
+    local key = (path:gsub("\\", "/"))
+    key = string.lower(key)
+    key = (key:gsub("^chars/", ""))
+    return key
+end
+
+-- The roster's own ref for a def path (exact match on main.t_selChars).
+function f_refFromRosterPath(expectedKey)
+    if expectedKey == nil or not (main and type(main.t_selChars) == "table") then return nil end
+    for _, entry in ipairs(main.t_selChars) do
+        if type(entry) == "table" and entry.char_ref ~= nil and type(entry.char) == "string" then
+            local entryKey = f_normalizeCharKey(entry.char)
+            if entryKey == expectedKey then return entry.char_ref end
+        end
+    end
+    return nil
+end
+
+-- One line describing who a participant is for the engine (diagnostics).
+function f_describeParticipantRef(participant)
+    if type(participant) ~= "table" then return tostring(participant) end
+    local refChar = "?"
+    if participant.ref ~= nil and start and type(start.f_getCharData) == "function" then
+        local okData, data = pcall(start.f_getCharData, participant.ref)
+        if okData and type(data) == "table" then refChar = tostring(data.char) end
+    end
+    return string.format("id=%s path=[%s] ref=%s refChar=[%s]", tostring(participant.id),
+        tostring(participant.path), tostring(participant.ref), refChar)
+end
+
+-- participant.ref must point at the SAME char as participant.path. The label,
+-- the bracket and the fight use the path, but the next-match Action 0 and the
+-- 9000,0 portraits are served by ref from the engine store, so a stale/wrong
+-- ref (saves made under another select.def, a roster index that moved) showed
+-- a different fighter in the next-match panel while the fight loaded the right
+-- one. On a mismatch the ref is re-read from the roster and fixed in place.
+function f_validatedParticipantRef(participant)
+    if type(participant) ~= "table" or participant.ref == nil then return nil end
+    local ref = participant.ref
+    if tournamentRefVerified[participant] == ref then return ref end
+    local expectedKey = f_normalizeCharKey(participant.path)
+    local refKey = nil
+    if expectedKey ~= nil and expectedKey:match("%.def$")
+        and start and type(start.f_getCharData) == "function" then
+        local okData, data = pcall(start.f_getCharData, ref)
+        if okData and type(data) == "table" then refKey = f_normalizeCharKey(data.char) end
+    end
+    local consistent = expectedKey == nil or refKey == nil or refKey == expectedKey
+        or refKey:sub(-#expectedKey) == expectedKey or expectedKey:sub(-#refKey) == refKey
+    if consistent then
+        tournamentRefVerified[participant] = ref
+        return ref
+    end
+    local healed = f_refFromRosterPath(expectedKey)
+    if healed == nil and type(f_resolveCharRefFromPath) == "function" then
+        healed = f_resolveCharRefFromPath(participant.path)
+    end
+    print(string.format("[Tournament][REF] MISMATCH %s -> engine says [%s]; %s",
+        f_describeParticipantRef(participant), tostring(refKey),
+        healed ~= nil and ("healed ref=" .. tostring(healed)) or "no replacement found"))
+    if healed ~= nil and healed ~= ref then
+        participant.ref = healed
+        tournamentRefVerified[participant] = healed
+        -- Anything cached for this fighter was built from the wrong ref.
+        local lowerPath = string.lower(participant.path)
+        if type(tournamentPortrait9000Cache) == "table" then tournamentPortrait9000Cache[lowerPath] = nil end
+        if type(tournamentAnimatedPortraitCache) == "table" then tournamentAnimatedPortraitCache[participant.path] = nil end
+        if type(tournamentAnimatedRefCache) == "table" then tournamentAnimatedRefCache[participant.path] = nil end
+        if type(tournament) == "table" and type(tournament.portraitCache) == "table" then
+            tournament.portraitCache[participant.id] = nil
+        end
+        if type(tournamentNextPortraitCache) == "table" then tournamentNextPortraitCache[participant.id] = nil end
+        return healed
+    end
+    tournamentRefVerified[participant] = ref
+    return ref
+end
+
+-- Roster refs are NOT stable between sessions: any edit of select.def (a char
+-- added/removed/moved, newline or randomselect entries) renumbers every ref
+-- after it, but saves keep the refs of the day they were written. A loaded
+-- tournament then pointed every fighter at some OTHER char (offsets like
+-- +8 / +12 seen in practice): label and fight (path) were right, the next-match
+-- Action 0 and the 9000,0 portraits (ref) showed other fighters. Healed once,
+-- right after the load, for the whole bracket.
+function f_healBracketRefs(bracket)
+    if type(bracket) ~= "table" or type(bracket.rounds) ~= "table" then return 0 end
+    local healedCount = 0
+    local function healParticipant(participant)
+        if type(participant) ~= "table" or participant.ref == nil then return end
+        local before = participant.ref
+        if f_validatedParticipantRef(participant) ~= before then healedCount = healedCount + 1 end
+    end
+    for _, roundData in ipairs(bracket.rounds) do
+        if type(roundData) == "table" then
+            for _, sideName in ipairs({ "left", "right" }) do
+                for _, matchData in ipairs(roundData[sideName] or {}) do
+                    if type(matchData) == "table" then
+                        healParticipant(matchData.a)
+                        healParticipant(matchData.b)
+                        healParticipant(matchData.winner)
+                    end
+                end
+            end
+        end
+    end
+    if type(bracket.thirdPlaceMatch) == "table" then
+        healParticipant(bracket.thirdPlaceMatch.a)
+        healParticipant(bracket.thirdPlaceMatch.b)
+        healParticipant(bracket.thirdPlaceMatch.winner)
+    end
+    print("[Tournament][REF] bracket refs checked after load, healed " .. tostring(healedCount))
+    return healedCount
+end
+
+-- Same for the saved native ref of P1 (restored into start.p[1].t_selected).
+function f_healSavedHumanRef(savedRef, charPath)
+    if savedRef == nil or type(charPath) ~= "string" or charPath == "" then return savedRef end
+    local expectedKey = f_normalizeCharKey(charPath)
+    if expectedKey == nil or not expectedKey:match("%.def$") then return savedRef end
+    local rosterRef = f_refFromRosterPath(expectedKey)
+    if rosterRef ~= nil and rosterRef ~= savedRef then
+        print(string.format("[Tournament][REF] saved human ref %s is stale for [%s] -> %s",
+            tostring(savedRef), charPath, tostring(rosterRef)))
+        return rosterRef
+    end
+    return savedRef
+end
+
 -- .def path -> char_ref (main.t_charDef / t_selChars)
+-- The char ref of a participant (the SAME source the cell art, the bracket
+-- text and the fight use). Preferred over resolving the ref from the path:
+-- the path -> ref lookup can land on a different char when two defs share
+-- a name, and then the portraits show the wrong fighter.
+function f_participantCharRef(participant)
+    if participant == nil then return nil end
+    if type(participant) == "table" and participant.ref ~= nil then
+        -- Validated against the participant's path (self-heals a wrong ref).
+        return f_validatedParticipantRef(participant)
+    end
+    if type(f_getHumanRef) == "function" then
+        local ok, r = pcall(f_getHumanRef, participant)
+        if ok and r ~= nil then return r end
+    end
+    return nil
+end
+
 function f_resolveCharRefFromPath(path)
     if type(path) ~= "string" or path == "" then return nil end
     if tournamentAnimatedRefCache[path] ~= nil then
@@ -8978,7 +9176,15 @@ function f_resolveCharRefFromPath(path)
     end
     local key = path:gsub("\\", "/"):lower()
     local ref = nil
-    if main and type(main.t_charDef) == "table" then
+    -- The ENGINE's own resolution FIRST: the fight uses start.f_getCharRef,
+    -- so the portraits must use it too or the same path can resolve to two
+    -- different chars (select.def has several defs sharing a basename:
+    -- dan.def, storm.def, geese.def, decapre.def...).
+    if start and type(start.f_getCharRef) == "function" then
+        local okE, rE = pcall(start.f_getCharRef, path)
+        if okE and rE ~= nil then ref = rE end
+    end
+    if ref == nil and main and type(main.t_charDef) == "table" then
         ref = main.t_charDef[key]
         if ref == nil and not key:match("^chars/") then
             ref = main.t_charDef["chars/" .. key]
@@ -9780,7 +9986,9 @@ function f_loadCharAnimatedPortrait(participant)
     -- upgrades to animated when the SFF parse completes).
     if cached == false then return staticNow() end
 
-    local ref = f_resolveCharRefFromPath(path)
+    -- The participant's own ref wins (same source as the cell art / fight).
+    local ref = f_participantCharRef(participant)
+    if ref == nil then ref = f_resolveCharRefFromPath(path) end
     local hasPreloadAPI = (type(queueCharPreload) == "function"
         and type(getCharPreloadStatus) == "function"
         and type(animGetPreloadedCharData) == "function")
@@ -9877,6 +10085,101 @@ function f_loadCharAnimatedPortrait(participant)
     end
     tournamentAnimatedPortraitCache[path] = "pending"
     return nil
+end
+
+-- Action 0 FIRST SPRITE ONLY (single-element anim, no playback).
+-- The anim editor grid uses this instead of f_loadCharAnimatedPortrait: 24+
+-- cells playing full Action 0 loops is heavy, while the editor only needs to
+-- show what the tuned Action 0 scale looks like. The AIR's first element is
+-- exactly how Action 0 starts, so it is the right basis.
+-- Returns anim, "ok" | "pending" | "none" ("none" = char has no Action 0,
+-- callers may use the static portrait; "pending" = still resolving, draw
+-- nothing so the cell never swaps 9000,0 -> first sprite).
+-- (Global: cross-chunk use.)
+tournamentAction0FrameCache = {}  -- path -> anim | false
+tournamentAction0FrameSffFrame = -1  -- sffNew parse burst budget (see below)
+tournamentAction0FrameSffBudget = 0
+-- ADJUST: how many first sprites may sffNew per frame on the anim editor.
+-- 1 = smoothest (a page of 24 cells fills in ~24 frames); raise it (3-5) if
+-- the blank-while-loading pass bothers you, lower it if entry stutters.
+TOURNAMENT_ANIM_EDITOR_SPRITES_PER_FRAME = 1
+
+function f_loadCharAction0FirstSprite(participant)
+    local path = nil
+    if type(f_animatedPortraitKey) == "function" then
+        path = f_animatedPortraitKey(participant)
+    end
+    if type(path) ~= "string" or path == "" then return nil, "none" end
+    local cached = tournamentAction0FrameCache[path]
+    if cached ~= nil then
+        if cached == false then return nil, "none" end
+        return cached, "ok"
+    end
+    if type(f_resolveCharFilesFromDef) ~= "function"
+        or type(f_extractActionAir) ~= "function"
+        or type(sffNew) ~= "function" or type(animNew) ~= "function" then
+        tournamentAction0FrameCache[path] = false
+        return nil, "none"
+    end
+    -- sffNew parses hitch: spread bursts over frames (nothing drawn meanwhile,
+    -- unlike the static portrait swap the animated loader avoided too).
+    local nowFrame = tonumber(bgTime) or 0
+    if tournamentAction0FrameSffFrame ~= nowFrame then
+        tournamentAction0FrameSffFrame = nowFrame
+        tournamentAction0FrameSffBudget = tonumber(TOURNAMENT_ANIM_EDITOR_SPRITES_PER_FRAME) or 1
+    end
+    if (tonumber(tournamentAction0FrameSffBudget) or 0) <= 0 then return nil, "pending" end
+    tournamentAction0FrameSffBudget = tournamentAction0FrameSffBudget - 1
+    local sffPath, airPath = f_resolveCharFilesFromDef(path)
+    if type(sffPath) ~= "string" or sffPath == "" then
+        tournamentAction0FrameCache[path] = false
+        return nil, "none"
+    end
+    local airStr = nil
+    if type(airPath) == "string" and airPath ~= "" then
+        local okX, aX = pcall(f_extractActionAir, airPath, 0)
+        if okX and type(aX) == "string" and aX ~= "" then airStr = aX end
+    end
+    if not airStr then
+        tournamentAction0FrameCache[path] = false
+        return nil, "none"
+    end
+    -- First "grp, idx, ..." line (Loopstart markers are never frame 0).
+    local firstFrame = nil
+    for line in (airStr .. "\n"):gmatch("([^\n]*)\n") do
+        if line:match("^%s*%-?%d+%s*,%s*%-?%d+%s*,") then
+            firstFrame = line
+            break
+        end
+    end
+    if not firstFrame then
+        tournamentAction0FrameCache[path] = false
+        return nil, "none"
+    end
+    local sff = nil
+    if type(tournamentAnimatedSffCache) == "table" then
+        sff = tournamentAnimatedSffCache[sffPath]
+        if sff == nil then
+            local ok, s = pcall(sffNew, sffPath, true)  -- true = isActPal
+            sff = (ok and s) and s or false
+            tournamentAnimatedSffCache[sffPath] = sff
+        end
+    else
+        local ok, s = pcall(sffNew, sffPath, true)
+        sff = (ok and s) and s or false
+    end
+    if not sff then
+        tournamentAction0FrameCache[path] = false
+        return nil, "none"
+    end
+    local okA, anim = pcall(animNew, sff, firstFrame)
+    if okA and anim and type(anim) == "userdata" then
+        if type(tournamentSffNewAnims) == "table" then tournamentSffNewAnims[anim] = true end
+        tournamentAction0FrameCache[path] = anim
+        return anim, "ok"
+    end
+    tournamentAction0FrameCache[path] = false
+    return nil, "none"
 end
 
 -- Queues the engine's native preload (low priority) for every fighter of the
@@ -12060,9 +12363,33 @@ function f_editTeamSetup(flowMode)
             TS[key] = def
         end
     end
+    -- PLAYERS PER TEAM cap: HUMAN PLAYERS <= 4 allows up to 4 per team;
+    -- MORE than 4 allows only 2. A FULL team stops being offered by the
+    -- LEFT/RIGHT slide (so a full "T1" simply never lands again).
+    local teamCap = (n > 4) and 2 or 4
+    -- Stored assignments can break the cap after the PREVIOUS screen changed
+    -- (e.g. HUMAN PLAYERS went up since the setup was saved): move the
+    -- overflow players to the first team that still has room.
+    do
+        local counts = {}
+        for p = 1, n do
+            local t = tonumber(TS["P" .. tostring(p)]) or 1
+            counts[t] = (counts[t] or 0) + 1
+            if counts[t] > teamCap then
+                for nt = 1, teams do
+                    if (counts[nt] or 0) < teamCap then
+                        TS["P" .. tostring(p)] = nt
+                        counts[t] = counts[t] - 1
+                        counts[nt] = (counts[nt] or 0) + 1
+                        break
+                    end
+                end
+            end
+        end
+    end
     -- Geometry (ADJUST)
     local gridCols = 8          -- columns
-    local gridRows = 10         -- visible rows (the window scrolls)
+    local gridRows = 8         -- visible rows (the window scrolls)
     local rowScale = 0.20       -- "P{n}" / "T{n}" text scale
     local labelGap = 0          -- gap between the P label and the ":" separator
     local gridX0 = 13           -- first column X (left edge)
@@ -12079,10 +12406,15 @@ function f_editTeamSetup(flowMode)
     -- Vertical scroll arrows (native options style, sff 400/401).
     local scrollArrowX = 296         -- X of both scroll arrows (ADJUST)
     local scrollArrowUpY = 60        -- up arrow Y (ADJUST)
-    local scrollArrowDownY = 216     -- down arrow Y (ADJUST)
+    local scrollArrowDownY = 186     -- down arrow Y (ADJUST)
     local scrollArrowScale = 0.25    -- scroll arrow scale (ADJUST)
     local titleY = 40
     local hintY = 55
+    -- Team Mode badge (previous screen's selection): the word in gray, left
+    -- edge, followed by the SAME team-size icons (red/white sprites) used by
+    -- the TEAM MODE: row. (ADJUST)
+    local modeTextX = 13
+    local modeTextScale = 0.20
     local pAreaW = 0
     local tAreaW = 0
     local cAreaW = 0
@@ -12100,6 +12432,28 @@ function f_editTeamSetup(flowMode)
     textImgSetPos(hintTxt, 160, hintY)
     textImgSetScale(hintTxt, 0.18, 0.18)
     textImgSetText(hintTxt, "P = Player   T = Team")
+    -- Team Mode badge: the word selected on the previous screen (gray, left
+    -- aligned); the SIZE is not a number here — the same red/white icons of
+    -- the TEAM MODE: row are drawn after the word.
+    local modeTxt = textImgNew()
+    textImgSetFont(modeTxt, minhaFonte); textImgSetBank(modeTxt, menuFontBank)
+    textImgSetAlign(modeTxt, 1)  -- left aligned
+    textImgSetColor(modeTxt, 160, 160, 160)
+    textImgSetPos(modeTxt, modeTextX, hintY)
+    textImgSetScale(modeTxt, modeTextScale, modeTextScale)
+    local modeChars = tonumber(tournament.teamSize) or 1
+    local modeIconX = modeTextX + 40
+    do
+        local tm = tostring(tournament.teamMode or "single")
+        tm = tm:gsub("^%l", string.upper)
+        textImgSetText(modeTxt, tm)
+        if type(textImgGetTextWidth) == "function" then
+            local okW, vW = pcall(textImgGetTextWidth, modeTxt, tm)
+            if okW and tonumber(vW) then
+                modeIconX = modeTextX + tonumber(vW) * modeTextScale + TEAM_ICON_GAP
+            end
+        end
+    end
     local pTxt = textImgNew()
     textImgSetFont(pTxt, minhaFonte); textImgSetBank(pTxt, menuFontBank)
     textImgSetAlign(pTxt, -1)  -- right aligned
@@ -12118,6 +12472,21 @@ function f_editTeamSetup(flowMode)
     textImgSetColor(hintBot, 160, 160, 160)
     textImgSetPos(hintBot, 160, 235)
     textImgSetScale(hintBot, 0.21, 0.21)
+    -- Red limit warning (same 255,80,80 as the other screens): 3 lines, the
+    -- LAST one sits just above the ESC/X bottom hint. (ADJUST)
+    local warnY0 = 196
+    local warnDY = 9
+    local warnScale = 0.20
+    local warnLines = {
+        "Attention: If Simul, Turns, or Tag is set to more than 2 partipants per team,",
+        "and the number of human players exceeds 4, the maximum player per team is limited",
+        "to 2 players. The module supports a total of only 4 keyboard/joystick inputs.",
+    }
+    local warnTxt = textImgNew()
+    textImgSetFont(warnTxt, minhaFonte); textImgSetBank(warnTxt, menuFontBank)
+    textImgSetAlign(warnTxt, 0)
+    textImgSetColor(warnTxt, 255, 80, 80)
+    textImgSetScale(warnTxt, warnScale, warnScale)
     local restoreKey = string.upper(tostring(TOURNAMENT_RESTORE_DEFAULTS_BUTTON or "w"))
     textImgSetText(hintBot, "ESC: BACK   " .. restoreKey .. ": DEFAULT")
     -- Measure the widest "P{n}", ":" and "T{n}" so the cells fit the text.
@@ -12267,13 +12636,28 @@ function f_editTeamSetup(flowMode)
             local rHit = rightEdge()
             if lHit or rHit then
                 local key = "P" .. tostring(curCell)
-                local t = tonumber(TS[key]) or curCell
-                if t < 1 then t = 1 end
-                if t > teams then t = teams end
-                if lHit then t = t - 1 else t = t + 1 end
-                if t < 1 then t = teams end      -- LEFT from the first = the LAST team
-                if t > teams then t = 1 end     -- RIGHT from the last = the first team
-                TS[key] = t
+                local t0 = tonumber(TS[key]) or curCell
+                if t0 < 1 then t0 = 1 end
+                if t0 > teams then t0 = teams end
+                local dir = lHit and -1 or 1
+                -- Occupancy WITHOUT this player: leaving t0 frees its slot, so
+                -- the same team stays valid and FULL teams are skipped.
+                local counts = {}
+                for p = 1, n do
+                    if p ~= curCell then
+                        local t = tonumber(TS["P" .. tostring(p)]) or 1
+                        counts[t] = (counts[t] or 0) + 1
+                    end
+                end
+                local t = t0
+                for _ = 1, teams do
+                    t = t + dir
+                    if t < 1 then t = teams end      -- LEFT from the first = the LAST team
+                    if t > teams then t = 1 end      -- RIGHT from the last = the first team
+                    if t == t0 then break end
+                    if (counts[t] or 0) < teamCap then break end
+                end
+                if t ~= t0 then TS[key] = t end
                 sndTick()
             end
             -- The select key (X) again: leave the item (same as the ESC).
@@ -12362,6 +12746,23 @@ function f_editTeamSetup(flowMode)
         f_drawBlackOverlay()
         textImgDraw(titleTxt)
         textImgDraw(hintTxt)
+        textImgDraw(modeTxt)
+        -- Team size: the SAME 4 icon slots as the TEAM MODE: row (filled red,
+        -- empty white), right after the gray word.
+        do
+            local redI, whiteI, iconScale = f_getTeamIcons()
+            local s = (iconScale or 1) * TEAM_ICON_SCALE_MULT
+            for slot = 0, 3 do
+                local icon = (slot < modeChars) and redI or whiteI
+                if icon then
+                    animUpdate(icon)
+                    pcall(animSetScale, icon, s, s)
+                    pcall(animSetPos, icon, modeIconX + slot * TEAM_ICON_SPACING,
+                        hintY + TEAM_ICON_OFFSET_Y)
+                    pcall(animDraw, icon)
+                end
+            end
+        end
         -- Grid cells.
         for cell = 1, n do
             local row = cellRow(cell)
@@ -12429,6 +12830,12 @@ function f_editTeamSetup(flowMode)
                 scrollArrowUpY,
                 scrollArrowDownY,
                 scrollArrowScale)
+        end
+        -- Red limit warning (above the bottom hint).
+        for li = 1, #warnLines do
+            textImgSetText(warnTxt, warnLines[li])
+            textImgSetPos(warnTxt, 160, warnY0 + (li - 1) * warnDY)
+            textImgDraw(warnTxt)
         end
         -- Bottom hint: ESC + the RESTORE DEFAULT key (icon 7 = DEFAULT
         -- SETTINGS), same style as the PER-CHAR SCALE screen.
@@ -14409,8 +14816,9 @@ end
 -- =====================================================================
 -- ANIM PORTRAIT SCALE EDITOR (Action 0 grid, no cell bg)
 -- =====================================================================
--- Mirrors f_editCharPortraitScales, but every cell plays the char's
--- Action 0 (static 9000,0 while the preload is pending) and the tuned
+-- Mirrors f_editCharPortraitScales, but every cell shows the char's
+-- Action 0 FIRST SPRITE (static; no playback, so the grid stays light.
+-- Static 9000,0 when the char has no Action 0) and the tuned
 -- value drives BOTH Action 0 and win poses (shared anim store).
 -- Grid geometry below is OWN tunables (ADJUST): columns, rows, origin,
 -- spacing. Positions/scales of the text lines follow the small editor.
@@ -14776,13 +15184,20 @@ function f_editCharAnimPortraitScales()
                     end
                 end
                 local char = validChars[i]
-                -- Action 0 when staged, else the static 9000,0 meanwhile.
+                -- Action 0 FIRST SPRITE only (no playback: the grid stays
+                -- cheap). Static 9000,0 ONLY when the char has no Action 0;
+                -- while the sprite is still resolving the cell draws nothing
+                -- (no 9000,0 -> 0,0 swap).
                 local anim = nil
-                if type(f_loadCharAnimatedPortrait) == "function" then
-                    local okA, aA = pcall(f_loadCharAnimatedPortrait, char.path)
-                    if okA then anim = aA end
+                local a0Pending = false
+                if type(f_loadCharAction0FirstSprite) == "function" then
+                    local okA, aA, aStatus = pcall(f_loadCharAction0FirstSprite, char.path)
+                    if okA then
+                        anim = aA
+                        a0Pending = (aStatus == "pending")
+                    end
                 end
-                if anim == nil and type(f_loadCharPortrait) == "function" then
+                if anim == nil and not a0Pending and type(f_loadCharPortrait) == "function" then
                     local okS, aS = pcall(f_loadCharPortrait, char.path)
                     if okS then anim = aS end
                 end
@@ -14828,7 +15243,8 @@ function f_editCharAnimPortraitScales()
         -- Name/scale line on top of the portraits (red adjust line
         -- removed: yellow name/value only).
         textImgDraw(nameTxt)
-        -- Pump staged preloads (Action 0 portraits queue here; no-op when empty).
+        -- Pump staged preloads (native char queue; the grid itself uses the
+        -- single-sprite loader, this only warms later screens).
         if main and type(main.f_preloadTick) == "function" then pcall(main.f_preloadTick, 4) end
         if type(f_perfProbeTick) == "function" then f_perfProbeTick("anims") end
         refresh()
@@ -16617,12 +17033,20 @@ end
         -- through and launch the fight.
         local stepTrigWrong = false
         if stepTrig and not enterAdvTrig and type(tournament) == "table" then
-            local ctrl = (type(f_stepCurrentController) == "function")
-                and f_stepCurrentController() or nil
+            local seqFlow = (type(f_paletteStepIsSequential) == "function"
+                and f_paletteStepIsSequential()) or false
+            local ctrl = nil
+            if seqFlow then
+                ctrl = (type(f_stepCurrentController) == "function")
+                    and f_stepCurrentController() or nil
+            end
             -- The "Select input keys:" step is read with the controller the
-            -- human was using when it opened (latched).
+            -- human was using when it opened (latched) — SAME-TEAM ONLY.
+            -- In PvP/PvCPU the step is shared and no latch applies: a stale
+            -- palInputCtrl would swallow the other side's confirm.
             local bothCtrls = false
-            if type(tournament.stageStep) == "string" and tournament.stageStep == "input" then
+            if type(tournament.stageStep) == "string" and tournament.stageStep == "input"
+                and seqFlow then
                 local latched = tonumber(tournament.palInputCtrl)
                 if latched then ctrl = latched end
                 -- First human of the team: both controllers are released.
@@ -16711,6 +17135,9 @@ end
                         tournament.teamInputs = tournament.teamInputs or {}
                         tournament.teamInputs[tostring(pid)] = f_teamInputFor(pid)
                     end
+                else
+                    -- PvCPU: freeze the chosen controller for the fight lock.
+                    tournament.confirmedInputChoice = tonumber(tournament.inputChoice) or 1
                 end
                 tournament.stageStep = "palette"
                 -- Same team: the "input" step comes BETWEEN the players, so
@@ -16883,11 +17310,15 @@ end
                 -- Palette confirms are cleared on EVERY palette transition
                 -- (leaving it above, entering it below) so the Color rows always
                 -- re-appear white and driveable, never stale yellow/locked.
-                -- Same team: only the confirmations FROM the player we went
-                -- back to are cleared (the previous players stay locked, so
-                -- going back one step does not ask them to pick again).
                 local seqFlow = (type(f_paletteStepIsSequential) == "function"
                     and f_paletteStepIsSequential())
+                -- ALWAYS clear all confirms when walking BACK INTO the palette
+                -- (e.g. ESC from stage): no stale yellow/locked rows survive.
+                if prevStep == "palette" then
+                    if type(f_paletteStepResetConfirmed) == "function" then
+                        f_paletteStepResetConfirmed()
+                    end
+                end
                 if seqFlow and prevStep == "input" and (tonumber(prevPlayer) or 0) >= 1 then
                     -- Back to an earlier player's "Select input keys:": the
                     -- controllers the LATER players had taken are released,
@@ -17268,11 +17699,8 @@ end
                 -- Locked (yellow) rows ignore arrows (editLocked/secondLocked
                 -- computed above, before the arrow blocks).
                 if secondLocked then s2Right, s2Left = false, false end
-                if s2Right then
-                    if f_stepParticipantPal(second, 1) then moved = true end
-                elseif s2Left then
-                    if f_stepParticipantPal(second, -1) then moved = true end
-                end
+                -- (Bloco removido: era duplicado com o "PARALLEL" abaixo, o
+                -- que fazia a paleta do P2 pular +2 por press -> 1/3/5/7/9.)
                 -- SEQUENTIAL (same team): only the human whose turn it is may
                 -- change, and only their OWN char of the team.
                 local curIdxNow = tonumber(tournament and tournament.palStepIdx) or 1
@@ -17445,12 +17873,13 @@ end
                 end
                 -- PARALLEL flow (players in different teams): each human
                 -- confirms their own row.
+                -- PARALLEL flow (players in different teams): each human
+                -- confirms their own row. ESTRITO: NUNCA testar o outro
+                -- lado como fallback. Isso fazia o PE.c2 disparar no mesmo
+                -- press do PE.c1 (swap) e marcar o P2 antes da hora.
                 local function f_paletteConfirmSecond()
                     local mapped = f_bracketRowSide(2)
-                    if f_paletteConfirmDown(mapped) then return true end
-                    if mapped ~= 2 and f_paletteConfirmDown(2) then return true end
-                    if mapped ~= 1 and f_paletteConfirmDown(1) then return true end
-                    return false
+                    return f_paletteConfirmDown(mapped)
                 end
                 if PE.c1 == nil then
                     PE.c1 = f_makeEdge(f_paletteConfirmCurrent)
@@ -17470,6 +17899,18 @@ end
                 -- confirmed.
                 local c1 = PE.c1()
                 local c2 = (not seqMode) and (second ~= nil) and PE.c2() or false
+                -- DEFESA EM PROFUNDIDADE: no fluxo paralelo, os DOIS lados
+                -- (P1 e P2) NUNCA devem confirmar no MESMO frame. Se
+                -- qualquer canal (tecla compartilhada, fallback de joypad)
+                -- fizer c1 E c2 dispararem juntos, honramos so o lado que
+                -- ainda falta confirmar, forcando dois presses reais.
+                if not seqMode and c1 and c2 then
+                    if not f_paletteStepIsConfirmed(editTarget) then
+                        c2 = false  -- P1 confirma primeiro, P2 tem que reapertar
+                    else
+                        c1 = false  -- P1 ja confirmado, deixa o P2 passar
+                    end
+                end
                 local markOk = false
                 local listNow = f_paletteStepPickList()
                 local idxNow = tonumber(tournament and tournament.palStepIdx) or 1
@@ -17573,8 +18014,15 @@ end
             -- was already using when the step opened. Changing the number
             -- must not move the reading to another controller while he is
             -- still pressing the old one (it froze him).
-            local seqPid = (type(f_paletteStepInputPlayer) == "function")
-                and f_paletteStepInputPlayer() or nil
+            -- ONLY the same-team sequential flow latches: in PvP/PvCPU this
+            -- step is shared, so latching a single controller would swallow
+            -- the other side's confirm.
+            local seqPid = nil
+            if type(f_paletteStepIsSequential) == "function"
+                and f_paletteStepIsSequential()
+                and type(f_paletteStepInputPlayer) == "function" then
+                seqPid = f_paletteStepInputPlayer()
+            end
             if seqPid ~= nil and tournament.palInputCtrlPlayer ~= seqPid then
                 tournament.palInputCtrlPlayer = seqPid
                 tournament.palInputCtrl = nil
@@ -17607,6 +18055,28 @@ end
                         if f_menuDirPressedSide(c, cmd) then return true end
                     end
                     return false
+                end
+                -- PvP / PvCPU (NOT the same-team sequential flow): the row is
+                -- SHARED, so BOTH sides drive it (merged read). The strict
+                -- per-side read used to be gated on `seqPid == nil`, but in
+                -- Player vs CPU that also returns a player id (the human's
+                -- own slot), which locked the row to player 1 and made the
+                -- input-2 arrows dead. Only the same-team sequential steps
+                -- below are strict per-side.
+                local seqInput = (type(f_paletteStepIsSequential) == "function"
+                    and f_paletteStepIsSequential()) or false
+                if not seqInput then
+                    -- Shared row (PvP / PvCPU): BOTH sides drive it.
+                    -- f_menuDirPressed merges the command states and the
+                    -- keyboard bindings; f_menuDirPressedSide adds the raw
+                    -- getInput(side, cmd) fallback, which is what a real
+                    -- gamepad on the other input needs.
+                    if type(f_menuDirPressedSide) == "function" then
+                        for _, s in ipairs({1, 2}) do
+                            if f_menuDirPressedSide(s, cmd) then return true end
+                        end
+                    end
+                    return f_menuDirPressed(cmd)
                 end
                 local ctrl = nil
                 if type(tournament) == "table" then ctrl = tonumber(tournament.palInputCtrl) end
@@ -18397,6 +18867,8 @@ end
                 local sel = 1
                 local txtVal = "1"
                 local rowTitle = NEXTMATCH_INPUT_TITLE_TEXT
+                -- PvP: the two numbers (left/right of the Action 0 pair).
+                local pvpLeft, pvpRight = nil, nil
                 if seqInput then
                     sel = 1
                     if seqPlayer ~= nil and type(f_teamInputFor) == "function" then
@@ -18413,8 +18885,15 @@ end
                         tournament.teamInputs[tostring(seqPlayer)] = sel
                     end
                 elseif isPvp then
+                    -- PLAYER vs PLAYER: the two controllers, in the order the
+                    -- chars are DRAWN (left number for the left char). The
+                    -- number shown on a side is the one that side uses in the
+                    -- fight (f_stepSideInputs applies it).
+                    local iL, iR = f_stepSideInputs()
+                    pvpLeft = tostring(iL or 1)
+                    pvpRight = tostring(iR or 2)
                     sel = tonumber(tournament.inputSelect) or 1
-                    txtVal = ((sel == 1) and "1 / 2" or "2 / 1")
+                    txtVal = pvpLeft .. " - " .. pvpRight
                 else
                     sel = tonumber(tournament.inputChoice) or 1
                     txtVal = tostring(sel)
@@ -18448,6 +18927,51 @@ end
                     if okW2 and tonumber(vW2) then numW = tonumber(vW2) end
                 end
                 numW = numW * (tonumber(NEXTMATCH_INPUT_NUM_SCALE) or 0.22)
+                if isPvp and pvpLeft ~= nil and pvpRight ~= nil then
+                    -- "[n] - SELECT INPUT KEYS - [n]": the numbers in light
+                    -- blue at the ends, the phrase in white in the middle.
+                    local phrase = "- SELECT INPUT KEYS -"
+                    textImgSetText(inTitleTxt, phrase)
+                    local phraseW = 0
+                    if type(textImgGetTextWidth) == "function" then
+                        local okP, vP = pcall(textImgGetTextWidth, inTitleTxt, phrase)
+                        if okP and tonumber(vP) then phraseW = tonumber(vP) end
+                    end
+                    phraseW = phraseW * (tonumber(NEXTMATCH_INPUT_TITLE_SCALE) or 0.22)
+                    textImgSetText(inNumTxt, pvpLeft)
+                    local numLW = 0
+                    if type(textImgGetTextWidth) == "function" then
+                        local okL, vL = pcall(textImgGetTextWidth, inNumTxt, pvpLeft)
+                        if okL and tonumber(vL) then numLW = tonumber(vL) end
+                    end
+                    numLW = numLW * (tonumber(NEXTMATCH_INPUT_NUM_SCALE) or 0.22)
+                    textImgSetText(inNumTxt, pvpRight)
+                    local numRW = 0
+                    if type(textImgGetTextWidth) == "function" then
+                        local okR, vR = pcall(textImgGetTextWidth, inNumTxt, pvpRight)
+                        if okR and tonumber(vR) then numRW = tonumber(vR) end
+                    end
+                    numRW = numRW * (tonumber(NEXTMATCH_INPUT_NUM_SCALE) or 0.22)
+                    local dashW = 2
+                    local totalW = numLW + dashW + phraseW + dashW + numRW
+                    local blockL = inCenterX - totalW / 2
+                    -- left number (right aligned at the block's left edge)
+                    textImgSetAlign(inNumTxt, -1)
+                    textImgSetText(inNumTxt, pvpLeft)
+                    textImgSetPos(inNumTxt, blockL + numLW, inY)
+                    textImgDraw(inNumTxt)
+                    -- phrase (white, centered)
+                    textImgSetAlign(inTitleTxt, 0)
+                    textImgSetText(inTitleTxt, phrase)
+                    textImgSetPos(inTitleTxt, blockL + numLW + dashW + phraseW / 2, inY)
+                    textImgDraw(inTitleTxt)
+                    -- right number (left aligned at the block's right edge)
+                    textImgSetAlign(inNumTxt, 1)
+                    textImgSetText(inNumTxt, pvpRight)
+                    textImgSetPos(inNumTxt, blockL + numLW + dashW + phraseW + dashW, inY)
+                    textImgDraw(inNumTxt)
+                    textImgSetAlign(inNumTxt, 0)
+                else
                 local startX = inCenterX - (titleW + inGap + numW) / 2
                 textImgSetText(inTitleTxt, titleStr)
                 textImgSetPos(inTitleTxt, startX + titleW / 2, inY)
@@ -18455,6 +18979,7 @@ end
                 textImgSetText(inNumTxt, txtVal)
                 textImgSetPos(inNumTxt, startX + titleW + inGap + numW / 2, inY)
                 textImgDraw(inNumTxt)
+                end
                 -- PvCPU uses "input", PvP uses its own wider "input_pvp" row.
                 f_drawStepArrows(isPvp and "input_pvp" or "input", inY)
             end
@@ -18839,6 +19364,12 @@ local function f_showBracketOrExit(bracket, size, round, championMode, p1Ref, th
     -- (player 1 -> 1, player 2 -> 2, ...).
     if type(tournament) == "table" then
         tournament.teamInputs = {}
+        -- Fight Side e variavel de SESSAO (nao vai pro JSON), mas persiste
+        -- na tabela tournament entre partidas e entre loads: se o jogador
+        -- confirmou um "Inverted" numa luta anterior, TODAS as seguintes
+        -- (inclusive depois de carregar outro save) comecavam invertidas.
+        -- Toda entrada no bracket recomeca em "Bracket".
+        tournament.fightSide = "Bracket"
     end
     while true do
         local bracketRes = f_drawTournamentBracket(bracket, size, round, championMode, thirdPlaceFocus, p1Ref, playerAlive)
@@ -22833,10 +23364,54 @@ function f_lockFightInputToHuman(humanSlot, choice)
     if main and type(main.f_restoreBaseRemapInput) == "function" then
         pcall(main.f_restoreBaseRemapInput)
     end
-    pcall(remapInput, hs, ch)
-    if tournament and tournament.stepDebug ~= false then
+    -- For controllers 1/2 the clean swap matches what the engine expects:
+    -- humanSlot reads `ch`, the other slot reads the remaining pad.
+    if ch == 1 or ch == 2 then
+        if ch == hs then
+            pcall(remapInput, 1, 1)
+            pcall(remapInput, 2, 2)
+        else
+            -- full swap (same as PvP "2 / 1")
+            pcall(remapInput, 1, 2)
+            pcall(remapInput, 2, 1)
+        end
+    else
+        -- Controllers 3/4: map human slot to that pad, park the other on 1 or 2.
+        pcall(remapInput, hs, ch)
+        local other = (hs == 1) and 2 or 1
+        local otherCtrl = (ch == 1) and 2 or 1
+        if otherCtrl == ch then otherCtrl = (ch % 4) + 1 end
+        pcall(remapInput, other, otherCtrl)
+    end
+    if type(setCom) == "function" then
+        pcall(setCom, hs, 0)
     end
     return { r1, r2 }
+end
+
+-- Re-assert the PvCPU controller lock (launchFight / engine can reset remap).
+function f_applyPvcpuLockNow()
+    if type(tournament) ~= "table" or type(tournament.pvcpuLock) ~= "table" then return end
+    if type(remapInput) ~= "function" then return end
+    local hs = tonumber(tournament.pvcpuLock.slot)
+    local ch = tonumber(tournament.pvcpuLock.choice)
+    if hs == nil or ch == nil then return end
+    if ch == 1 or ch == 2 then
+        if ch == hs then
+            pcall(remapInput, 1, 1)
+            pcall(remapInput, 2, 2)
+        else
+            pcall(remapInput, 1, 2)
+            pcall(remapInput, 2, 1)
+        end
+    else
+        pcall(remapInput, hs, ch)
+        local other = (hs == 1) and 2 or 1
+        local otherCtrl = (ch == 1) and 2 or 1
+        if otherCtrl == ch then otherCtrl = (ch % 4) + 1 end
+        pcall(remapInput, other, otherCtrl)
+    end
+    if type(setCom) == "function" then pcall(setCom, hs, 0) end
 end
 
 -- Palette confirmations (PvP waits for EVERY human before showing the stage
@@ -22976,6 +23551,39 @@ function f_stepReleasedControllers()
     local idx = tonumber(tournament.palStepIdx) or 1
     if idx > 1 then return nil end
     return { 1, 2, 3, 4 }
+end
+
+-- The controller of each side of the UPCOMING MATCH, in the order the chars
+-- are DRAWN (left, right). Player vs player: the two humans hold one
+-- controller each and the "Select input keys:" toggle swaps them, so the
+-- number shown on a side is the one that side uses in the fight.
+-- (Global: the main chunk operates near the 200 locals limit.)
+function f_stepSideInputs()
+    if type(tournament) ~= "table" then return nil, nil end
+    local m = (type(f_paletteStepUpcomingMatch) == "function")
+        and f_paletteStepUpcomingMatch() or nil
+    if type(m) ~= "table" or m.a == nil or m.b == nil then return nil, nil end
+    local function inputOf(p)
+        if type(f_isPlayerParticipant) ~= "function" or not f_isPlayerParticipant(p) then
+            return nil
+        end
+        local id = ""
+        if type(f_participantId) == "function" then id = tostring(f_participantId(p) or "") end
+        local pn = tonumber(string.match(id, "%d+"))
+        if pn == nil then return nil end
+        if pn > 2 then pn = 2 end
+        -- "Select input keys:" (PvP) swaps the two controllers.
+        if tonumber(tournament.inputSelect) == 2 then
+            pn = (pn == 1) and 2 or 1
+        end
+        return pn
+    end
+    local iA, iB = inputOf(m.a), inputOf(m.b)
+    -- Fight Side = Inverted draws the pair the other way around.
+    if type(f_fightSideInverted) == "function" and f_fightSideInverted() then
+        return iB, iA
+    end
+    return iA, iB
 end
 
 -- The controller (input 1..4) of a ROW of the pre-fight steps (same team):
@@ -23453,6 +24061,11 @@ function f_enforceBracketPaletteUniqueness(bracket)
         end
     end
     local changed = 0
+    if upcoming ~= nil and tournament and tournament.stepDebug ~= false
+        and type(f_describeParticipantRef) == "function" then
+        print("[Tournament][NEXTREF] A: " .. f_describeParticipantRef(upcoming.a)
+            .. "  |  B: " .. f_describeParticipantRef(upcoming.b))
+    end
     if upcoming ~= nil then
         local okDefer, didChange = pcall(f_deferClashingPalette, upcoming.a, upcoming.b)
         if okDefer and didChange then changed = 1 end
@@ -23581,6 +24194,11 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
     end
 
     tournament.active = true
+    -- CRITICO: os refs do select.def podem ter mudado desde o save
+    -- anterior. Cacheados, o ref velho aponta para OUTRO char -> a anim 0
+    -- (e a paleta) de um save vazam para o outro.
+    tournamentAnimatedRefCache = {}
+    tournamentRefVerified = setmetatable({}, { __mode = "k" })
     -- Reapplies HD/SD at tournament start (ensures correct columns/scales/anims)
     if type(f_applyLayoutMode) == "function" then
         pcall(f_applyLayoutMode)
@@ -23594,10 +24212,12 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
     tournamentPortraitPlaced = {}
     tournamentPortraitPalEntry = {}
     tournamentPortraitPalDbg = {}
+    tournamentPortraitLastAnim = {}  -- keyed by participant id, ids restart per tournament
     tournamentPortraitCellPathDbg = {}
     cellDataCache = {}
     tournamentAnimatedPortraitCache = {}
     tournamentAnimatedSffCache = {}
+    tournamentAction0FrameCache = {}
     tournamentPortrait9000Cache = {}
     tournamentPortrait9000Tries = {}
     tournamentPortrait9001Cache = {}
@@ -23626,6 +24246,7 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
         tournament.cpuPals = savedData.cpuPals or {}
         playerAlive = (savedData.playerAlive ~= false)
         bracket = savedData.bracket
+        if type(f_healBracketRefs) == "function" then pcall(f_healBracketRefs, bracket) end
         tournament.seeding = false
         tournament.cellEdit = false
         -- Compatibility with old saves: old participants were strings.
@@ -23667,6 +24288,9 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
             tournament.humanPlayers = hpS
         end
         tournament.cpuTeams = savedData.cpuTeams or {}
+        if type(f_healSavedHumanRef) == "function" then
+            p1Ref = f_healSavedHumanRef(p1Ref, tournament.playerTeam and tournament.playerTeam[1])
+        end
         f_restorePlayerSelection(p1Ref, p2Ref)
         if type(f_diagBracketRound) == "function" and (not tournament or tournament.stepDebug ~= false) then
             pcall(f_diagBracketRound, "CARREGADO", bracket, startRound)
@@ -25147,6 +25771,12 @@ local function f_restartTournament()
     
     -- 1. Clears the portrait cache
     tournament.portraitCache = {}
+    tournamentAnimatedRefCache = {}
+    -- The next-match clones are keyed by the PARTICIPANT ID and the ids
+    -- restart at every tournament: without this wipe the previous
+    -- tournament's portraits (wrong char in the Next Match row / Action 0)
+    -- were reused for the new bracket.
+    tournamentNextPortraitCache = {}
     tournamentElimOverlayCache = {}
     tournamentPortraitPalMissCount = {}
     tournamentDualKeyMemo = {}
@@ -25154,9 +25784,11 @@ local function f_restartTournament()
     tournamentPortraitPlaced = {}
     tournamentPortraitPalEntry = {}
     tournamentPortraitPalDbg = {}
+    tournamentPortraitLastAnim = {}  -- keyed by participant id, ids restart per tournament
     tournamentPortraitCellPathDbg = {}
     tournamentAnimatedPortraitCache = {}
     tournamentAnimatedSffCache = {}
+    tournamentAction0FrameCache = {}
     tournamentPortrait9000Cache = {}
     tournamentPortrait9000Tries = {}
     tournamentPortrait9001Cache = {}
@@ -25350,6 +25982,9 @@ local tm = tournament.teamMode or "single"
             [1] = f_sideHumanPlayers(1),
             [2] = f_sideHumanPlayers(2),
         }
+        -- The sides that will fight (side 1 = the left char of the Action 0
+        -- pair): the launchFight hook assigns each side its controller.
+        tournament.fightSides = { [1] = side1, [2] = side2 }
         -- TURNS with several humans in one team: the engine keeps ONE active
         -- member per side (the others wait in the standby slots) and swaps the
         -- chars between the slots when the turn changes, so the input has to
@@ -25434,12 +26069,35 @@ local tm = tournament.teamMode or "single"
         local inputSwapSaved = nil
         if aIsHuman and bIsHuman and tonumber(tournament.inputSelect) == 2 then
             inputSwapSaved = f_swapFightInputSlots()
+            if type(tournament) == "table" then tournament.pvcpuLock = nil end
         elseif aIsHuman ~= bIsHuman then
-            -- Player vs CPU: o controle escolhido no step "Select input keys"
-            -- comanda o humano para esta luta (o outro fica travado).
-            local humanSlot = aIsHuman and 1 or 2
-            local choice = tonumber(tournament.inputChoice) or humanSlot
+            -- Player vs CPU: controller from "Select input keys:" owns the human.
+            -- humanSlot follows the FIGHT side (side1/side2 after Fight Side),
+            -- not the bracket cell (m.a / m.b).
+            local humanSlot = 1
+            if type(f_isPlayerParticipant) == "function" then
+                if f_isPlayerParticipant(side1) then
+                    humanSlot = 1
+                elseif f_isPlayerParticipant(side2) then
+                    humanSlot = 2
+                end
+            elseif aIsHuman then
+                humanSlot = 1
+            else
+                humanSlot = 2
+            end
+            -- Prefer the value confirmed when leaving the input step.
+            local choice = tonumber(tournament.confirmedInputChoice)
+                or tonumber(tournament.inputChoice)
+                or humanSlot
+            if choice < 1 then choice = 1 end
+            if choice > 4 then choice = 4 end
             inputSwapSaved = f_lockFightInputToHuman(humanSlot, choice)
+            -- Keep re-applying through launchFight + match (engine may reset).
+            tournament.pvcpuLock = { slot = humanSlot, choice = choice }
+            if type(f_applyPvcpuLockNow) == "function" then f_applyPvcpuLockNow() end
+        else
+            if type(tournament) == "table" then tournament.pvcpuLock = nil end
         end
         local fightArgs = {
             p1char = team1, p1ai = p1ai, p1numchars = #team1, p1teammode = tm,
@@ -25463,6 +26121,10 @@ local tm = tournament.teamMode or "single"
         end
         local ok = f_launchFightWithTournamentBgm(fightArgs)
         f_restoreFightInputSlots(inputSwapSaved)
+        if type(tournament) == "table" then
+            tournament.pvcpuLock = nil
+            tournament.confirmedInputChoice = nil
+        end
 
         -- ... rest of the code ...
 
@@ -25873,6 +26535,141 @@ main.t_itemname['continue'] = f_menuStartNew
 main.t_itemname['tournamentload'] = f_menuStartNew
 
 -- =====================================================================
+-- SYSTEM.DEF (optional): the main menu item of this module.
+-- The file lives next to the module (external/mods/TournamentMode/system.def)
+-- and is read with loadIni (same trick the Trials mode uses), so whoever
+-- downloads the module can move/rename the item WITHOUT touching the Lua:
+--   menu.itemname.tournamentmode           -> the label
+--   menu.itemname.tournamentmode.position  -> MAIN | BEFORE:x | AFTER:x | IN:x
+-- =====================================================================
+tournamentSystemDefCache = nil
+function f_tournamentSystemDef()
+    if tournamentSystemDefCache ~= nil then return tournamentSystemDefCache end
+    local out = {}
+    local f = io.open("external/mods/TournamentMode/system.def", "r")
+    if f then
+        for line in f:lines() do
+            local t = line:match("^%s*(.-)%s*$")
+            if t ~= "" and t:sub(1, 1) ~= ";" and t:find("=", 1, true) then
+                local k, v = t:match("^([^=]+)=(.*)$")
+                if k then
+                    k = k:match("^%s*(.-)%s*$")
+                    v = v:match("^%s*(.-)%s*$")
+                    v = v:gsub('^"(.*)"$', "%1")
+                    if k ~= "" then out[k] = v end
+                end
+            end
+        end
+        pcall(function() f:close() end)
+    end
+    tournamentSystemDefCache = out
+    return tournamentSystemDefCache
+end
+
+-- Label + position of the menu item, as read from the system.def.
+-- Syntax: MAIN | BEFORE:x | AFTER:x | FIRST | IN:<submenu>
+--         IN:<submenu> FIRST | IN:<submenu> BEFORE:x | IN:<submenu> AFTER:x
+-- Returns: label, parent, before, after, firstFlag
+function f_tournamentMenuItemSpec()
+    local label = "TOURNAMENT MODE"
+    local pos = "MAIN"
+    local ini = f_tournamentSystemDef()
+    if type(ini) == "table" then
+        -- Flat keys (what the module's system.def uses).
+        local v = ini["menu.itemname.tournamentmode"]
+        if type(v) ~= "string" or v == "" then
+            -- loadIni style (dotted keys became tables).
+            local node = ini.menu and ini.menu.itemname and ini.menu.itemname.tournamentmode
+            if type(node) == "string" then v = node end
+        end
+        if type(v) == "string" and v ~= "" then label = v end
+        local pv = ini["tournamentmode.position"]
+        if type(pv) ~= "string" or pv == "" then
+            -- Same key spelled under the item (menu.itemname.tournamentmode.position).
+            pv = ini["menu.itemname.tournamentmode.position"]
+        end
+        if type(pv) ~= "string" or pv == "" then
+            -- loadIni style (dotted keys became tables).
+            local node = ini.menu and ini.menu.itemname and ini.menu.itemname.tournamentmode
+            if type(node) == "table" then
+                local p2 = node.position
+                if type(p2) == "string" then pv = p2 end
+            end
+        end
+        if type(pv) == "string" and pv ~= "" then pos = pv end
+    end
+    local parent, before, after, firstFlag = "", nil, nil, false
+    pos = (tostring(pos):match("^%s*(.-)%s*$") or "MAIN")
+    local kind, arg = pos:match("^(%a+):(.+)$")
+    kind = tostring(kind or pos):upper()
+    arg = (arg and (arg:match("^%s*(.-)%s*$") or arg) or nil)
+    if kind == "BEFORE" and arg then
+        before = arg
+    elseif kind == "AFTER" and arg then
+        after = arg
+    elseif kind == "FIRST" then
+        firstFlag = true
+    elseif kind == "IN" and arg then
+        -- IN:<submenu> [FIRST | BEFORE:x | AFTER:x]: the optional second
+        -- directive places the item INSIDE the submenu, not just at its end.
+        local sub, extra = arg:match("^(%S+)%s+(.+)$")
+        parent = sub or arg
+        local k2, a2 = tostring(extra or ""):match("^(%a+):(%S+)$")
+        local e = tostring(extra or ""):upper():gsub("%s+$", "")
+        if k2 == "BEFORE" then before = a2
+        elseif k2 == "AFTER" then after = a2
+        elseif e == "FIRST" then firstFlag = true end
+    end
+    return label, parent, before, after, firstFlag
+end
+
+-- Resolves the itemname_order anchor key for the injection (both call sites
+-- share this). Returns the key to insert BEFORE, or nil (append at end).
+-- (Global: the main chunk has a 200 locals limit.)
+function f_tournamentMenuBeforeKey(m, parent, before, after, firstFlag)
+    local order = (type(m) == "table" and type(m.itemname_order) == "table")
+        and m.itemname_order or nil
+    if order == nil then return before end
+    if before ~= nil then return before end
+    local function isChild(key)
+        return parent ~= "" and tostring(key):find(parent .. "_", 1, true) == 1
+    end
+    if firstFlag then
+        for _, key in ipairs(order) do
+            if parent == "" then return key end -- very first item of the list
+            if isChild(key) then return key end -- first child of the submenu
+        end
+        return nil
+    end
+    if after ~= nil then
+        -- The engine only inserts BEFORE an anchor, so the anchor becomes the
+        -- key that FOLLOWS the target. Bare names under IN: map to the
+        -- submenu child key (<parent>_<name>).
+        local target = after
+        if parent ~= "" and not tostring(after):find("_", 1, true) then
+            target = parent .. "_" .. after
+        end
+        for i, key in ipairs(order) do
+            if key == target then return order[i + 1] end
+        end
+        return nil
+    end
+    if parent ~= "" then
+        -- IN:<submenu> with no directive: above the submenu's own BACK entry,
+        -- so the item never lands below "BACK".
+        for _, key in ipairs(order) do
+            if key == parent .. "_back" then return key end
+        end
+        return nil
+    end
+    -- MAIN: the last item of the list (before EXIT/OPTIONS).
+    for _, key in ipairs(order) do
+        if key == "exit" or key == "options" then return key end
+    end
+    return nil
+end
+
+-- =====================================================================
 -- INJECTS THE ITEM INTO THE MAIN MENU (no system.def edit needed)
 --
 -- Setting menu_itemname_* alone is NOT enough: the engine iterates
@@ -25893,25 +26690,22 @@ pcall(function()
        and type(menuSec.menu.itemname) == "table"
        and type(menuSec.menu.itemname_order) == "table" then
 
-        -- before = "exit" (or "options"): positions the item before that in the list
-        local before = nil
-        for _, key in ipairs(menuSec.menu.itemname_order) do
-            if key == "exit" or key == "options" then
-                before = key
-                break
-            end
-        end
+        -- Position/label from the system.def (see f_tournamentMenuItemSpec;
+        -- anchor resolution lives in f_tournamentMenuBeforeKey).
+        local label, parent, before, after, firstFlag = f_tournamentMenuItemSpec()
+        before = f_tournamentMenuBeforeKey(menuSec.menu, parent, before, after, firstFlag)
 
         -- A single item (no startnew/continue submenu) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â choice stays in Main Settings
-        inserted = main.f_appendItemname(menuSec.menu, "", "tournamentmode", {
-            __value = "TOURNAMENT MODE",
+        inserted = main.f_appendItemname(menuSec.menu, parent, "tournamentmode", {
+            __value = label,
         }, before) and true or false
 
         -- If it already existed in system.def, f_appendItemname returns false (no overwrite).
         -- Item must still show because it is already in order.
         if not inserted then
-            if menuSec.menu.itemname["tournamentmode"] == nil or menuSec.menu.itemname["tournamentmode"] == "" then
-                menuSec.menu.itemname["tournamentmode"] = "TOURNAMENT MODE"
+            local mkey = (parent ~= "" and (parent .. "_tournamentmode")) or "tournamentmode"
+            if menuSec.menu.itemname[mkey] == nil or menuSec.menu.itemname[mkey] == "" then
+                menuSec.menu.itemname[mkey] = label
             end
         end
         -- Removes old order subitems (startnew/continue/back) if present
@@ -26050,26 +26844,33 @@ function f_ensureTournamentMenuItemNow()
     main.t_itemname = main.t_itemname or {}
     if type(f_menuStartNew) == "function" then
         main.t_itemname['tournamentmode'] = f_menuStartNew
+        -- Flat submenu path: the engine looks the handler up as
+        -- "<parent>_<name>" (e.g. arcade_tournamentmode).
+        local _, sparent = f_tournamentMenuItemSpec()
+        if type(sparent) == "string" and sparent ~= "" then
+            main.t_itemname[sparent .. "_tournamentmode"] = f_menuStartNew
+        end
     end
     local okM, menuSec = pcall(function() return motif and motif.title_info end)
     if not okM or type(menuSec) ~= "table" then return end
     local m = menuSec.menu
     if type(m) ~= "table" or type(m.itemname) ~= "table"
         or type(m.itemname_order) ~= "table" then return end
+    -- Label + position from the system.def (MAIN / BEFORE:x / AFTER:x / FIRST /
+    -- IN:x [FIRST|BEFORE:y|AFTER:y]); anchor via the shared resolver.
+    local label, parent, before, after, firstFlag = f_tournamentMenuItemSpec()
+    local mkey = (parent ~= "" and (parent .. "_tournamentmode")) or "tournamentmode"
     for _, k in ipairs(m.itemname_order) do
-        if k == "tournamentmode" then return end
+        if k == mkey or k == "tournamentmode" then return end
     end
     if type(main.f_appendItemname) == "function" then
-        local before = nil
-        for _, key in ipairs(m.itemname_order) do
-            if key == "exit" or key == "options" then before = key; break end
-        end
-        pcall(main.f_appendItemname, m, "", "tournamentmode", {
-            __value = "TOURNAMENT MODE",
+        before = f_tournamentMenuBeforeKey(m, parent, before, after, firstFlag)
+        pcall(main.f_appendItemname, m, parent, "tournamentmode", {
+            __value = label,
         }, before)
     else
-        m.itemname["tournamentmode"] = "TOURNAMENT MODE"
-        m.itemname_order[#m.itemname_order + 1] = "tournamentmode"
+        m.itemname[mkey] = label
+        m.itemname_order[#m.itemname_order + 1] = mkey
     end
 end
 if type(hook) == "table" and type(hook.add) == "function" then
