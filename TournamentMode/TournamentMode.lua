@@ -174,13 +174,20 @@ TOURNAMENT_STAGE_BG_MODULE_TICKS = 9
 -- Independent Module origin, authored in 320x240 space (like portraits/flags;
 -- converted to motif space internally): set both to detach the Module
 -- box/random/loading/sprite from system.def stage.pos + portrait offsets.
--- Each axis wins when numeric (0 IS valid); nil falls back to the motif box.
+-- Each axis wins when numeric (0 IS valid); nil falls back to the box the
+-- Module profile resolves to (see TOURNAMENT_STAGE_MODULE_PROFILE below;
+-- Screenpack mode is the one that follows the loaded motif).
 -- Mirror of system.def [Stage portraits] (module.* lives here, flat names):
---   portrait.spr/scale  -> stage SFF art, baked at materialize (same art the
---                          Screenpack path shows; size = def scale).
---   portrait.offset     -> NOT used in Module (sprite follows the box base
---                          below + MODULE_DX/DY + STAGE_SPRITE_DX/DY).
---   bg.anim 110        -> TOURNAMENT_STAGE_BG_MODULE_GROUP/FRAMES
+--   portrait.spr        -> stage SFF art (9000,1): the anim the engine
+--                          materializes per stage, re-scaled/re-clipped here.
+--   portrait.scale      -> profile portrait.scale (Module) / def scale
+--                          (Screenpack). Multiplied by the stage's own
+--                          portraitscale and ref/stage localcoord ratio.
+--   portrait.offset     -> native sprite anchor (pos + offset) the window
+--                          rect is authored around; the Module sprite itself
+--                          follows MODULE_X/Y below + MODULE_DX/DY
+--                          + STAGE_SPRITE_DX/DY.
+--   bg.anim 110         -> TOURNAMENT_STAGE_BG_MODULE_GROUP/FRAMES
 --   random.spr 111,0    -> TOURNAMENT_STAGE_BG_MODULE_RANDOM_GROUP/_INDEX
 --   loading.anim 113    -> TOURNAMENT_STAGE_BG_MODULE_LOADING_GROUP/_FRAMES
 --   bg/random/loading scale (all 1.0) -> TOURNAMENT_STAGE_BG_MODULE_SCALE
@@ -188,14 +195,74 @@ TOURNAMENT_STAGE_BG_MODULE_TICKS = 9
 --                          base in 1280 units; split per kind only if they
 --                          ever differ). DX/DY + SPRITE_DX/DY trims are 1280
 --                          units too, same numbers for box and sprite.
---   bg/random/loading/window/layerno -> intentionally NOT mirrored: Module
---                          art stays layer 0 + unclipped so the Misc menu
---                          always paints on top (layerno=2 reopens the
---                          overlap bug; window reintroduces native clipping).
+--   bg/random/loading layerno -> profile value (2). Module art is forced to
+--                          layer 0 only while the Misc overlay is open, so the
+--                          menu always paints on top (the overlap bug the old
+--                          "always layer 0" rule avoided).
+--   window              -> profile portrait.window, via the tunables below
+--                          (the native select clips the portrait with
+--                          stage.portrait.window = x1, y1, x2, y2).
 TOURNAMENT_STAGE_BG_MODULE_X = 477
 TOURNAMENT_STAGE_BG_MODULE_Y = 562.5
 TOURNAMENT_STAGE_BG_MODULE_DX = 0  -- nudge Module box/sprite right (HD localcoord)
 TOURNAMENT_STAGE_BG_MODULE_DY = 0  -- Module box/random 2px down (were 2px up)
+-- Native-style WINDOW clipping for the Module stage box.
+-- USE_NATIVE = true: the stage portrait sprite is clipped by the window the
+-- params block carries -- the profile's in Module mode (so a screenpack that
+-- omits the param looks the same as one that sets it), the motif's in
+-- Screenpack mode. false = no clipping at all.
+-- TOURNAMENT_STAGE_BG_MODULE_WINDOW = {x1, y1, x2, y2} in 1280-space (or a
+-- "x1, y1, x2, y2" string): when set it OVERRIDES the profile/motif window and
+-- is applied to the Module art (bg/random/loading) AND the portrait sprite.
+TOURNAMENT_STAGE_BG_MODULE_USE_NATIVE = true
+TOURNAMENT_STAGE_BG_MODULE_WINDOW = nil
+-- The native window is a SCREEN-absolute rect (the native anim sits at
+-- stage.pos+offset); the Module box is drawn elsewhere, so the same rect
+-- clips at the wrong height. FOLLOW_BOX = true shifts the rect by the
+-- delta between the module draw position and the profile's native position,
+-- keeping the crop relative to the box.
+TOURNAMENT_STAGE_BG_MODULE_WINDOW_FOLLOW_BOX = true
+-- Stage slot indicator (Nightly cell.slot anim above the box): fine nudge in
+-- the same units as the box; 0 = native anim position + the module's dY3.
+TOURNAMENT_STAGE_SLOT_ANIM_DX = 0
+TOURNAMENT_STAGE_SLOT_ANIM_DY = 0
+-- TEMP diagnostic: writes TOURNAMENT_STAGE_SLOT_DEBUG.txt (one line per
+-- distinct state) so a failed slot/anim can be traced. Set false afterwards.
+TOURNAMENT_STAGE_SLOT_DEBUG = false
+-- =====================================================================
+-- MODULE STAGE PROFILE  (the "universal" part of Module mode)
+-- Module mode must look IDENTICAL on every screenpack, so it never reads
+-- motif.select_info.stage: the values below mirror the stock HD motif's
+-- [Select Info] stage block (data/ikemen1/system.def:671-699, the reference
+-- 1280x720 screenpack) and are handed to the very same helpers the Screenpack
+-- path uses (which do read the loaded motif).
+-- Why hardcode: a 320x240 pack (e.g. Street Fighter 3rd Strike) puts the
+-- portrait at stage.pos = 158,240 and scales it inside its own 320-space;
+-- Module mode used to inherit that, so the box and the portrait changed size
+-- and position from pack to pack. With the profile the anim is re-based on
+-- the fixed 1280x720 reference (TOURNAMENT_REFERENCE_*) every frame instead.
+-- Only change these if the Module art itself is re-authored; the
+-- TOURNAMENT_STAGE_BG_MODULE_* tunables above still override them.
+-- =====================================================================
+TOURNAMENT_STAGE_MODULE_PROFILE = {
+    -- select.stage.pos
+    pos      = {640, 707},
+    -- select.stage.portrait  (the stage portrait sprite, spr = 9000,1)
+    portrait = {
+        offset  = {-121, -141},   -- sprite native pos = pos + offset = 519,566
+        scale   = {0.25, 0.25},
+        layerno = 2,
+        window  = {521, 567, 759, 665},
+    },
+    -- select.stage.portrait.bg (anim 110) / .random (spr 111,0) / .loading (anim 113)
+    bg       = {offset = {-163, -144}, scale = {1.0, 1.0}, layerno = 2},
+    random   = {offset = {-163, -144}, scale = {1.0, 1.0}, layerno = 2},
+    loading  = {offset = {-163, -144}, scale = {1.0, 1.0}, layerno = 2},
+    -- select.stage.text / select.stage.random.text (the label under the box;
+    -- nil falls back to the motif). %i = stage number, %s = stage name.
+    text     = "Stage %i: %s",
+    randomText = "RANDOM",
+}
 -- Bracket stage box title ("- Next Stage -", TITLE look) + name pos.
 NEXTMATCH_STAGE_TITLE_TEXT = "Stage Select:"
 TOURNAMENT_STAGE_TITLE_X = 65
@@ -481,10 +548,12 @@ TOURNAMENT_MUSIC_SOUND_FMT = "sound/TournamentMode%02d.mp3"  -- ÃƒÆ’Ã†--
 -- than once. It also saves 1 local under the 200 chunk limit.
 TournamentSetMusic = string.format(TOURNAMENT_MUSIC_FMT, 1)
 
--- Bracket keys: D opens Advanced, W opens Misc Settings,
--- Z does the manual save when AUTO-SAVE is OFF.
+-- Bracket keys: C opens the config menu (Save/Load + Advanced), W opens Misc
+-- Settings, Z does the manual save when AUTO-SAVE is OFF. D stays the seeding
+-- EDIT/PICK key; D/W are free in the STAGE step for native slot cycling.
 -- (Globals for the same 200-locals limit reason.)
 TOURNAMENT_ADVANCED_BUTTON = 'd'
+TOURNAMENT_CONFIG_BUTTON = 'c'
 TOURNAMENT_MISC_BUTTON = 'w'
 TOURNAMENT_SAVE_BUTTON = 'z'
 -- Preview key (D): plays the set track without saving.
@@ -1103,6 +1172,7 @@ function f_resetMenuItemsToDefaults(list)
         ["PORTRAIT BACKGROUND SPRITE:"] = "portraitBgSprite",
         ["SCREENPACK BG SPRITE SCALE:"] = "screenpackBgScale",
         ["STAGE PORTRAIT SCALE:"] = "stagePortraitScale",
+        ["STAGE SELECT PORTRAIT BG:"] = "stagePortraitBg",
         ["TROPHY SPRITE:"] = "trophySprite",
         ["SHOW ANIMATED PORTRAITS:"] = "showAnimatedPortraits",
         ["SHOW ANIMATED PORTRAIT BGS:"] = "showAnimatedPortraitsBg",
@@ -3883,6 +3953,22 @@ end
 -- WAIT FOR THE BUTTON TO BE RELEASED (prevents a click from "passing through" to
 -- the next screen) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â must come early in the file, it is used by several menus
 -- =====================================================================
+-- True while any confirm/advance channel is held (keyboard, command tables,
+-- menu keys, or the physical joystick START/buttons). Used by the bracket
+-- advance gate: a press held from the previous screen must not advance the
+-- next one until it is released and pressed again.
+function f_advanceHeldDown()
+    if type(f_checkConfirmInput) == "function" and f_checkConfirmInput() then return true end
+    if type(f_physicalEnterDown) == "function" and f_physicalEnterDown() then return true end
+    if type(f_joystickCmdDown) == "function" then
+        for _, cmd in ipairs({ "start", "a", "b", "x", "y", "z" }) do
+            local ok, v = pcall(f_joystickCmdDown, cmd)
+            if ok and v then return true end
+        end
+    end
+    return false
+end
+
 function f_waitForRelease(drawFn)
     -- Blocks until all menu buttons are released (keyboard + joystick).
     -- drawFn (optional): redraws the screen every frame so it does NOT flash black.
@@ -4143,11 +4229,17 @@ tournament = {
     bracketMusicTrack = 3,        -- Misc Settings > BRACKET SCREEN MUSIC: 1..15 (bracket)
     resultsMusicTrack = 4,        -- Misc Settings > RESULTS SCREEN MUSIC: 1..15 (final screen)
     trophySprite = 0,      -- Misc Settings > TROPHY SPRITE: 0/1/2 (SFF group 3) | -1 = NONE
-    portraitBgSprite = 1,  -- Misc: 1=Module(150,1) | 2=Module 2(150,0) | 3=Screenpack Original
+    portraitBgSprite = 1,  -- Misc: 1=Module(150,1) | 2=Module 2(150,0) | 3=Screenpack
     screenpackBgScale = 1.0,
     stagePortraitScale = 1.0,  -- Misc > SCREENPACK BG SPRITE SCALE (bracket cell.bg.spr x)
     stagePortraitScale = 1.0,  -- Misc > STAGE PORTRAIT SCALE: 0.01..5.00 (stage portrait art x)
-    stagePortraitBg = "Module",  -- Misc > STAGE SELECT PORTRAIT BG: Module | Screenpack Original
+    stagePortraitBg = "Module",  -- Stage Settings > STAGE SELECT PORTRAIT BG
+    stageSlotOffsetX = 0,  -- Stage Settings > SLOT OFFSET X (1280-space)
+    stageSlotOffsetY = 0,  -- Stage Settings > SLOT OFFSET Y (1280-space)
+    stageBoxOffsetX = 0,   -- Stage Settings > OFFSET X (Module only) (1280-space)
+    stageBoxOffsetY = 0,   -- Stage Settings > OFFSET Y (Module only) (1280-space)
+    stageNameOffsetX = 0,  -- Stage Settings > NAME OFFSET X (Module only) (1280-space)
+    stageNameOffsetY = 0,  -- Stage Settings > NAME OFFSET Y (Module only) (1280-space)
     showAnimatedPortraits = true, -- Misc > SHOW ANIMATED PORTRAITS: ON/OFF (always OFF in SD)
     showAnimatedPortraitsBg = true, -- Misc > SHOW ANIMATED PORTRAIT BACKGROUNDS: ON/OFF (anims 8686/8787)
     showBigPortraits = false, -- Misc > SHOW BIG PORTRAITS: ON/OFF (9000,1, default OFF)
@@ -4221,6 +4313,12 @@ local TOURNAMENT_DEFAULTS_SD = {
     portraitBgSprite = 1,
     screenpackBgScale = 1.0,
     stagePortraitScale = 1.0,
+    stageSlotOffsetX = 0,
+    stageSlotOffsetY = 0,
+    stageBoxOffsetX = 0,
+    stageBoxOffsetY = 0,
+    stageNameOffsetX = 0,
+    stageNameOffsetY = 0,
     showAnimatedPortraits = true,
     showAnimatedPortraitsBg = true,
     showBigPortraits = false,
@@ -4285,6 +4383,12 @@ local TOURNAMENT_DEFAULTS_HD = {
     portraitBgSprite = 1,
     screenpackBgScale = 1.0,
     stagePortraitScale = 1.0,
+    stageSlotOffsetX = 0,
+    stageSlotOffsetY = 0,
+    stageBoxOffsetX = 0,
+    stageBoxOffsetY = 0,
+    stageNameOffsetX = 0,
+    stageNameOffsetY = 0,
     showAnimatedPortraits = true,
     showAnimatedPortraitsBg = true,
     showBigPortraits = false,
@@ -4442,7 +4546,7 @@ local LAYOUT_HD = {
     -- Anim 0 (Action 0 portraits) e base 8787/8686 (anéis nos pés): escala e
     -- posição separadas por layout; ajuste livre aqui (modo de texto SD/HD).
     anim0Scale = 1, animBaseScale = 1,
-    anim0XA = 570, anim0XB = 710, anim0Y = 590,
+    anim0XA = 570, anim0XB = 710, anim0Y = 580,
     animBaseXA = 570, animBaseXB = 710, animBaseY = 590,
     nextMatchY = 150, -- base Y of "- Next Match -"/vs (ADJUST; separate SD and HD)
     NEXTMATCH_PORTRAIT_XA = 108, NEXTMATCH_PORTRAIT_XB = 133,
@@ -4773,8 +4877,14 @@ TOURNAMENT_LABEL_TO_KEY = {
     ["CHARACTERS ANIM PORTRAIT SCALE:"] = "menu_portrait_scale_anim",
     ["PORTRAIT BACKGROUND SPRITE:"] = "menu_portrait_bg_sprite",
     ["SCREENPACK BG SPRITE SCALE:"] = "menu_screenpack_bg_scale",
-    ["STAGE PORTRAIT SCALE:"] = "menu_stage_portrait_scale",
-    ["STAGE SELECT PORTRAIT BG:"] = "menu_stage_portrait_bg",
+    ["PORTRAIT SCALE:"] = "menu_stage_portrait_scale",
+    ["OFFSET X (MODULE ONLY):"] = "menu_stage_offset_x",
+    ["OFFSET Y (MODULE ONLY):"] = "menu_stage_offset_y",
+    ["NAME OFFSET X (MODULE ONLY):"] = "menu_stage_name_offset_x",
+    ["NAME OFFSET Y (MODULE ONLY):"] = "menu_stage_name_offset_y",
+    ["SLOT OFFSET X (MODULE ONLY):"] = "menu_stage_slot_offset_x",
+    ["SLOT OFFSET Y (MODULE ONLY):"] = "menu_stage_slot_offset_y",
+    ["SELECT PORTRAIT BG:"] = "menu_stage_portrait_bg",
     ["TROPHY SPRITE:"] = "menu_trophy_sprite",
     ["SHOW ANIMATED PORTRAITS:"] = "menu_show_anim_portraits",
     ["SHOW ANIMATED PORTRAIT BGS:"] = "menu_show_anim_portrait_bgs",
@@ -5161,6 +5271,13 @@ local function f_buildTournamentConfigData()
         portraitBgSprite = tournament.portraitBgSprite,
         screenpackBgScale = tournament.screenpackBgScale,
         stagePortraitScale = tournament.stagePortraitScale,
+        stagePortraitBg = tournament.stagePortraitBg,
+        stageSlotOffsetX = tournament.stageSlotOffsetX,
+        stageSlotOffsetY = tournament.stageSlotOffsetY,
+        stageBoxOffsetX = tournament.stageBoxOffsetX,
+        stageBoxOffsetY = tournament.stageBoxOffsetY,
+        stageNameOffsetX = tournament.stageNameOffsetX,
+        stageNameOffsetY = tournament.stageNameOffsetY,
         charPortraitScales = tournament.charPortraitScales,
         charAnimPortraitScales = tournament.charAnimPortraitScales,
         showAnimatedPortraits = tournament.showAnimatedPortraits,
@@ -5372,6 +5489,19 @@ local function f_loadTournamentConfig()
         if sps < 0.01 then sps = 0.01 end
         if sps > 5 then sps = 5 end
         tournament.stagePortraitScale = sps
+    end
+    if data.stagePortraitBg ~= nil then
+        tournament.stagePortraitBg = tostring(data.stagePortraitBg)
+    end
+    for _, fld in ipairs({"stageSlotOffsetX", "stageSlotOffsetY", "stageBoxOffsetX", "stageBoxOffsetY", "stageNameOffsetX", "stageNameOffsetY"}) do
+        if data[fld] ~= nil then
+            local v = tonumber(data[fld])
+            if v ~= nil then
+                if v < -200 then v = -200 end
+                if v > 200 then v = 200 end
+                tournament[fld] = v
+            end
+        end
     end
     if type(data.charPortraitScales) == "table" then
         -- Compact: older multi-key saves could hold 8+ entries per char and
@@ -7018,7 +7148,7 @@ end
 
 local function f_getCellBgAnim()
     if cellBgAnim ~= nil then return cellBgAnim end
-    -- 3 = Screenpack Original: the motif's own cell.bg.spr (system.def).
+    -- 3 = Screenpack: the motif's own cell.bg.spr (system.def).
     -- Shared anim: bracket draw backs it up and restores the def scale
     -- after (native select screen unaffected).
     if tournament and tonumber(tournament.portraitBgSprite) == 3 then
@@ -7207,7 +7337,8 @@ local normalPalFX = { time = -1, add = {0,0,0}, mul = {256,256,256}, sinadd = {0
 function f_getPlayerMatchCount(size)
     local matches = 0
     local participants = size
-    while participants > 1 do participants = participants / 2; matches = matches + 1 end
+    -- ceil: a non-power-of-two size pads up to the next power of two (byes).
+    while participants > 1 do participants = math.ceil(participants / 2); matches = matches + 1 end
     return matches
 end
 
@@ -7215,7 +7346,9 @@ end
 --   ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¢ only on widescreen resolutions (~16:9)
 --   ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¢ and only with Tournament Screen = HD (in SD it stays locked/red)
 function f_isTournamentSizeAvailable(size)
-    if tonumber(size) ~= 128 then return true end
+    local n = tonumber(size) or 0
+    -- Above 64 needs widescreen HD (the old 128 gate extended to 65..128).
+    if n <= 64 then return true end
     if tournament and tostring(tournament.screenMode or ""):upper() == "SD" then
         return false
     end
@@ -7224,7 +7357,12 @@ function f_isTournamentSizeAvailable(size)
 end
 
 function f_getPhaseName(size, round)
-    local players = size / (2 ^ (round - 1))
+    -- Phase names follow the bracket slots (next power of two), not the
+    -- real participant count: e.g. 63 entrants in a 64 bracket is
+    -- "ROUND OF 64", and 65 shows the full 128 sequence.
+    local padded = 4
+    while padded < (tonumber(size) or 4) do padded = padded * 2 end
+    local players = padded / (2 ^ (round - 1))
     if players <= 2 then return "FINAL"
     elseif players == 4 then return "SEMIFINALS"
     elseif players == 8 then return "QUARTERFINALS"
@@ -7881,6 +8019,21 @@ function f_menuDirPressedSide(side, dirCmd)
             return true
         end
     end
+    -- Physical joystick (main.t_cmd is nil in Lua menus, so commands miss
+    -- the pad; same path as f_menuDirPressed / f_confirmSideDown). This is
+    -- what lets the palette arrows work on the pad like on the keyboard.
+    if type(f_joystickCmdDown) == "function" then
+        local okJ, jv = pcall(f_joystickCmdDown, dirCmd, side)
+        if okJ and jv then
+            if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
+            return true
+        end
+        okJ, jv = pcall(f_joystickCmdDown, dirCmd)
+        if okJ and jv then
+            if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
+            return true
+        end
+    end
     return false
 end
 
@@ -7933,7 +8086,7 @@ end
 -- the palette step so player 1 and player 2 confirm INDEPENDENTLY.
 function f_confirmSideDown(side)
     side = tonumber(side) or 1
-    local buttons = { 'a', 'b', 'c', 'x', 'y', 'z', 's' }
+    local buttons = { 'a', 'b', 'x', 'y', 'z', 's' }
     -- 1) Engine command buffer for this player (may be nil in pure menu loops).
     if main and main.t_cmd and commandGetState then
         local dcmd = main.t_cmd[side]
@@ -7948,7 +8101,7 @@ function f_confirmSideDown(side)
     end
     -- 2) Configured keyboard mapping for Keys_P{side} (start/a/b/c/x/y/z).
     if getKey and type(f_getMenuKeyNameSide) == "function" then
-        for _, cmd in ipairs({ "start", "a", "b", "c", "x", "y", "z" }) do
+        for _, cmd in ipairs({ "start", "a", "b", "x", "y", "z" }) do
             local mk = f_getMenuKeyNameSide(cmd, side)
             if type(mk) == "string" and mk ~= "" and mk ~= "nil" and mk ~= "__UNBIND__" then
                 if getKey(mk) or getKey(string.upper(mk)) or getKey(string.lower(mk)) then
@@ -7970,7 +8123,7 @@ function f_confirmSideDown(side)
             end
         end
         if type(f_getMenuKeyNameSide) == "function" then
-            for _, cmd in ipairs({ "start", "a", "b", "c", "x", "y", "z" }) do
+            for _, cmd in ipairs({ "start", "a", "b", "x", "y", "z" }) do
                 local mk = f_getMenuKeyNameSide(cmd, side)
                 if type(mk) == "string" and mk ~= "" and mk ~= "nil" and mk ~= "__UNBIND__" then
                     local ok2, v2 = pcall(getInput, side, "$" .. mk)
@@ -7997,6 +8150,11 @@ function f_confirmSideDown(side)
         -- So usar o fallback em single-player (PvCPU), onde faz sentido.
         local isPvp = (type(f_paletteStepTwoHumans) == "function"
             and f_paletteStepTwoHumans())
+        local okS, sv = pcall(f_joystickCmdDown, "start", side)
+        if okS and sv then
+            if type(f_noteInputSide) == "function" then f_noteInputSide(side) end
+            return true
+        end
         for _, b in ipairs(buttons) do
             local okJ, jv = pcall(f_joystickCmdDown, b, side)
             if okJ and jv then
@@ -8055,12 +8213,12 @@ function f_checkConfirmInput()
     -- (Native Ikemen menus: all 6 advance. No universal Space/Enter here:
     -- shared physical keys cannot be locked.)
     if f_isButtonPressed then
-        for _, b in ipairs({ 'a', 'b', 'c', 'x', 'y', 'z', 's' }) do
+        for _, b in ipairs({ 'a', 'b', 'x', 'y', 'z', 's' }) do
             if f_isButtonPressed(b) then return true end
         end
     end
     if f_menuKeyDown then
-        for _, b in ipairs({ 'a', 'b', 'c', 'x', 'y', 'z', 'start' }) do
+        for _, b in ipairs({ 'a', 'b', 'x', 'y', 'z', 'start' }) do
             if f_menuKeyDown(b) then return true end
         end
     end
@@ -8089,12 +8247,12 @@ end
 -- (Preview/erase/etc. overlaps will be remapped separately.)
 function f_checkStartOnly()
     if f_isButtonPressed then
-        for _, b in ipairs({ 'a', 'b', 'c', 'x', 'y', 'z', 's' }) do
+        for _, b in ipairs({ 'a', 'b', 'x', 'y', 'z', 's' }) do
             if f_isButtonPressed(b) then return true end
         end
     end
     if f_menuKeyDown then
-        for _, b in ipairs({ 'a', 'b', 'c', 'x', 'y', 'z', 'start' }) do
+        for _, b in ipairs({ 'a', 'b', 'x', 'y', 'z', 'start' }) do
             if f_menuKeyDown(b) then return true end
         end
     end
@@ -8679,10 +8837,12 @@ function f_getTournamentSffFrameAnim(group, index)
 end
 
 
--- Resolves stage portrait-box draw position.
+-- Resolves stage portrait-box draw position from the `stg` block handed in
+-- (motif.select_info.stage in Screenpack mode, the Module profile in Module
+-- mode -- see f_stageModuleStageTable).
 -- Manual TOURNAMENT_STAGE_BG_X/Y only win when non-nil (0 is a valid override;
--- use nil for motif). Otherwise: stage.pos + portrait.<kind>.offset from motif
--- (system.def: stage.pos=640,707 + bg.offset=-163,-144 => 477,563 on HD).
+-- use nil to follow the block). stg.pos + portrait.<kind>.offset
+-- (profile: stage.pos=640,707 + bg.offset=-163,-144 => 477,563).
 -- kind: "bg" | "random" | "loading" (falls back to bg offset).
 -- (Global: the main chunk operates near the 200 locals limit.)
 function f_stagePortraitBoxPos(stg, kind, dY)
@@ -8757,23 +8917,322 @@ function f_motifLocalcoordNow()
     return 1280, 720
 end
 
+-- Motif-shaped mirror of TOURNAMENT_STAGE_MODULE_PROFILE (built once, rebuilt
+-- if the profile global is swapped). Shape-compatible with
+-- motif.select_info.stage, so f_stagePortraitBoxPos / f_stageModuleWindowRect
+-- / the scale stack of f_drawScreenpackStageAnim work unchanged in Module
+-- mode -- they simply read the profile instead of the loaded screenpack.
+-- (Global: the main chunk has a 200 locals limit.)
+tournamentStageModuleStageCache = nil
+function f_stageModuleStageTable()
+    local prof = TOURNAMENT_STAGE_MODULE_PROFILE
+    if type(prof) ~= "table" then return nil end
+    local c = tournamentStageModuleStageCache
+    if type(c) == "table" and c.__profile == prof then return c end
+    local function numPair(src, d1, d2)
+        if type(src) ~= "table" then return {d1, d2} end
+        local a = tonumber(src[1]) or tonumber(src.x)
+        local b = tonumber(src[2]) or tonumber(src.y)
+        return {a or d1, b or d2}
+    end
+    local function block(src, dOff, dScale)
+        if type(src) ~= "table" then src = {} end
+        local off = numPair(src.offset, dOff[1], dOff[2])
+        local sc = numPair(src.scale, dScale[1], dScale[2])
+        return {offset = off, scale = sc, layerno = tonumber(src.layerno) or 2}
+    end
+    local pr = type(prof.portrait) == "table" and prof.portrait or {}
+    local t = {
+        pos = numPair(prof.pos, 640, 707),
+        portrait = block(pr, {-121, -141}, {0.25, 0.25}),
+        __profile = prof,
+    }
+    local w = pr.window
+    if type(w) == "table" then
+        local x1, y1, x2, y2 = tonumber(w[1]), tonumber(w[2]), tonumber(w[3]), tonumber(w[4])
+        if x1 and y1 and x2 and y2 then
+            t.portrait.window = {x1, y1, x2, y2}
+        end
+    end
+    t.portrait.bg = block(prof.bg, {-163, -144}, {1.0, 1.0})
+    t.portrait.random = block(prof.random, {-163, -144}, {1.0, 1.0})
+    t.portrait.loading = block(prof.loading, {-163, -144}, {1.0, 1.0})
+    if type(prof.text) == "string" then t.text = prof.text end
+    if type(prof.randomText) == "string" then t.random = {text = prof.randomText} end
+    tournamentStageModuleStageCache = t
+    return t
+end
+
+-- Full-screen (== no clipping) window in the space the stage anim draws in.
+-- Anim.SetWindow only skips {0,0,0,0}, so un-clipping an anim means setting a
+-- rect that covers the whole draw space: the fixed 1280x720 reference in
+-- Module mode, the motif localcoord in Screenpack mode.
+-- (Global: the main chunk has a 200 locals limit.)
+function f_stageAnimFullScreenWindow(moduleMode)
+    if moduleMode == true then
+        return tonumber(TOURNAMENT_REFERENCE_WIDTH) or 1280,
+            tonumber(TOURNAMENT_REFERENCE_HEIGHT) or 720
+    end
+    return f_motifLocalcoordNow()
+end
+
+-- Nightly stage slots: menu positions are GROUPS (main.t_selectableStageSlots)
+-- and the fighter shown/played is group.available[group.slot], not the flat
+-- pool entry at the same index. Older engines have no slot table -> fall back
+-- to the flat list. One resolver for the bracket box, the fight and previews.
+-- (Global: the main chunk has a 200 locals limit.)
+function f_tournamentStagePickRef(idx)
+    idx = tonumber(idx) or 0
+    if idx <= 0 then return nil end
+    if type(main) ~= "table" then return nil end
+    local slots = main.t_selectableStageSlots
+    if type(slots) == "table" and type(slots[idx]) == "table" then
+        local group = slots[idx]
+        if type(group.available) == "table" and #group.available > 0 then
+            local si = tonumber(group.slot) or 1
+            if si < 1 then si = 1 end
+            if si > #group.available then si = #group.available end
+            local ref = group.available[si]
+            if ref ~= nil then return ref end
+        end
+    end
+    if type(main.t_selectableStages) == "table" then
+        return main.t_selectableStages[idx]
+    end
+    return nil
+end
+
+-- Number of selectable stage MENU positions (slots when available).
+function f_tournamentStageMenuCount()
+    if type(main) == "table" and type(main.t_selectableStageSlots) == "table" then
+        return #main.t_selectableStageSlots
+    end
+    if type(main) == "table" and type(main.t_selectableStages) == "table" then
+        return #main.t_selectableStages
+    end
+    return 0
+end
+
+-- Style currently used by the NATIVE stage selector (the public API of the
+-- stage style module). No SelectOptions config file/Lua is read here.
+function f_tournamentStageNativeStyle()
+    local api = rawget(_G, "stageCarouselConfig")
+    if type(api) ~= "table" or type(api.getStyle) ~= "function" then return nil end
+    local ok, s = pcall(api.getStyle)
+    if not ok then return nil end
+    s = tostring(s or ""):lower()
+    if s == "carousel" or s == "sliding" then return s end
+    return nil
+end
+
+-- True while the stage step is showing the native carousel/sliding list
+-- (Screenpack). Its art replaces the classic bracket box/title block.
+function f_tournamentStageNativeListActive()
+    if not (type(tournament) == "table" and tournament.stageStep == "stage") then
+        return false
+    end
+    if f_useModuleStageBg() == true then return false end
+    return f_tournamentStageNativeStyle() ~= nil
+end
+
+-- Stage actually chosen: the native selector's live ref wins during the
+-- carousel/sliding stage step; the slot-index resolver is the fallback.
+function f_tournamentStageFightRef(idx)
+    if type(tournament) == "table" and (tonumber(idx) or 0) > 0
+        and tournament.stagePickRef ~= nil then
+        return tournament.stagePickRef
+    end
+    return f_tournamentStagePickRef(idx)
+end
+
+-- Diagnostic desligado (foi usado para corrigir o layers do menu).
+TOURNAMENT_STAGE_PREVIEW_DEBUG = false
+-- Paints the native carousel/sliding list. The module's own title texts are
+-- drawn BEFORE this call, so even when everything is on layer 0 (config menu
+-- open) they stay behind the list instead of painting over it.
+function f_tournamentDrawNativeStagePreview(style, api, behind)
+    if style == nil or type(api) ~= "table" or type(api.previewDraw) ~= "function" then
+        return false
+    end
+    -- NEVER change the shared motif text object's font/bank: that leaked the
+    -- tournament font into the native stage select and SelectOptions. We just
+    -- SKIP its draw below; our own stageNameTxt (module font) is the label.
+    local stg0 = motif and motif.select_info and motif.select_info.stage
+    local nameObj = stg0 and stg0.active and stg0.active.TextSpriteData
+    -- The style module queues its art at the motif layer (2), which would
+    -- paint OVER the layer-0 config menu. Forcing the config keys did not
+    -- stick (the overrides backend restores them), so force the layer at
+    -- DRAW time. Wrappers live only around this one preview call.
+    local origAnimDraw, origPosDraw = animDraw, nil
+    local origAnimLayer, origTextDraw, origTextLayer =
+        animSetLayerno, textImgDraw, textImgSetLayerno
+    if type(main) == "table" then origPosDraw = main.f_animPosDraw end
+    local targetLayer = behind and 0 or 2
+    if type(origAnimLayer) == "function" then
+        local function forceLayer(a)
+            if a ~= nil then pcall(origAnimLayer, a, targetLayer) end
+        end
+        if type(origAnimDraw) == "function" then
+            animDraw = function(a, ...)
+                forceLayer(a)
+                return origAnimDraw(a, ...)
+            end
+        end
+        if type(origPosDraw) == "function" and type(main) == "table" then
+            main.f_animPosDraw = function(a, ...)
+                forceLayer(a)
+                return origPosDraw(a, ...)
+            end
+        end
+        if type(origTextDraw) == "function" and type(origTextLayer) == "function" then
+            textImgDraw = function(t, ...)
+                if t == nameObj then return end  -- skip screenpack-font name
+                pcall(origTextLayer, t, targetLayer)
+                return origTextDraw(t, ...)
+            end
+        end
+    end
+    local ok, drew = pcall(api.previewDraw, style)
+    if TOURNAMENT_STAGE_PREVIEW_DEBUG == true then
+        tournamentStagePreviewDbgN = (tonumber(tournamentStagePreviewDbgN) or 0) + 1
+        if tournamentStagePreviewDbgN <= 40 then
+            local dbg = io.open("E:/D-Jogos/Ikemen/Ikemen Nightly/TOURNAMENT_STAGE_PREVIEW_DEBUG.txt", "a")
+            if dbg then
+                dbg:write(tostring(tournamentStagePreviewDbgN)
+                    .. " style=" .. tostring(style) .. " behind=" .. tostring(behind)
+                    .. " ok=" .. tostring(ok) .. " drew=" .. tostring(drew)
+                    .. " wrappers=" .. tostring(type(origAnimDraw) == "function") .. "\n")
+                dbg:close()
+            end
+        end
+    end
+
+    -- Restore the engine bindings no matter what.
+    animDraw = origAnimDraw
+    if type(main) == "table" then main.f_animPosDraw = origPosDraw end
+    textImgDraw = origTextDraw
+    return ok and drew == true
+end
+
+-- Cycles the active member of a Nightly stage slot. The native helper reads
+-- getInput(-1, ...) which did not react inside the tournament bracket, so the
+-- module reads D/W itself on all the same channels it already uses elsewhere.
+-- Returns true when the slot member changed (caller resets the portrait).
+function f_tournamentStageSlotCycle(group)
+    if type(group) ~= "table" or type(group.available) ~= "table" then return false end
+    local n = #group.available
+    if n < 2 then return false end
+    -- select.def 'select' commands (same shape as start.f_stageSlotSelected).
+    if type(group.select) == "table" and type(commandGetState) == "function" then
+        local players = 2
+        if type(gameOption) == "function" then
+            local ok, v = pcall(gameOption, "Config.Players")
+            if ok and tonumber(v) then players = math.floor(tonumber(v)) end
+        end
+        for cmd, refs in pairs(group.select) do
+            for pn = 1, players do
+                local ok, pressed = pcall(commandGetState, pn, cmd)
+                if ok and pressed then
+                    local allowed = {}
+                    for _, ref in ipairs(refs) do allowed[ref] = true end
+                    local candidates = {}
+                    for i, ref in ipairs(group.available) do
+                        if allowed[ref] then candidates[#candidates + 1] = i end
+                    end
+                    if #candidates > 0 then
+                        group.slot = candidates[math.random(#candidates)]
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    local function keyDown(key)
+        if type(f_menuKeyDown) == "function" and f_menuKeyDown(key) then return true end
+        if type(f_isButtonPressed) == "function" and f_isButtonPressed(key) then return true end
+        if type(f_joystickCmdDown) == "function" and f_joystickCmdDown(key) then return true end
+        if type(getInput) == "function" then
+            local okS, side = pcall(f_menuSide)
+            if not okS or side == nil then side = 1 end
+            if getInput(side, key) or getInput(side, '$' .. key) then return true end
+        end
+        return false
+    end
+    local dDown, wDown = keyDown('d'), keyDown('w')
+    local prev = tournamentStageSlotPrev or {}
+    local dTrig = dDown and not prev.d
+    local wTrig = wDown and not prev.w
+    prev.d, prev.w = dDown, wDown
+    tournamentStageSlotPrev = prev
+    local dir = 0
+    if dTrig then dir = 1
+    elseif wTrig then dir = -1 end
+    if dir == 0 then return false end
+    group.slot = ((tonumber(group.slot) or 1) - 1 + dir) % n + 1
+    local snd = motif and motif.select_info and motif.select_info.stage
+        and motif.select_info.stage.slot and motif.select_info.stage.slot.snd
+    if snd and type(sndPlay) == "function" then
+        pcall(sndPlay, motif.Snd, snd[1], snd[2])
+    end
+    return true
+end
+
+-- The scale pair the engine's materialize baked into a stage portrait anim
+-- (system.def scale x stage portraitscale x motifLC/stageLC). Used to hand
+-- the native scale back after a Module-mode override; returns nil when the
+-- block carries no usable scale (caller then leaves the anim untouched).
+-- (Global: the main chunk has a 200 locals limit.)
+function f_stagePortraitMaterialScale(params, stageRef, motifLCW)
+    if type(params) ~= "table" then return nil end
+    local sc = params.scale
+    local sx = tonumber(type(sc) == "table" and (sc[1] or sc.x) or sc)
+    if sx == nil then return nil end
+    local sy = tonumber(type(sc) == "table" and (sc[2] or sc.y) or sc) or sx
+    local st = nil
+    if stageRef ~= nil and type(main) == "table" and type(main.t_selStages) == "table" then
+        local okS, v = pcall(function() return main.t_selStages[stageRef] end)
+        if okS and type(v) == "table" then st = v end
+    end
+    if st == nil then return sx, sy end
+    local psc = tonumber(st.portraitscale)
+    if psc then sx, sy = sx * psc, sy * psc end
+    local slc = nil
+    if type(st.localcoord) == "table" then
+        slc = tonumber(st.localcoord[1] or st.localcoord.x)
+    else
+        slc = tonumber(st.localcoord)
+    end
+    local mlc = tonumber(motifLCW)
+    if slc and slc > 0 and mlc and mlc > 0 then
+        sx, sy = sx * (mlc / slc), sy * (mlc / slc)
+    end
+    return sx, sy
+end
+
 -- Module stage box origin in FIXED 1280x720 space (TOURNAMENT_REFERENCE,
 -- SD and HD alike ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â like the rest of the mod). Manual X/Y win per axis
--- as-is, in 1280 units (0 IS valid); nil falls back to the motif box
--- (correct on 1280 screenpacks; off elsewhere by design).
+-- as-is, in 1280 units (0 IS valid); nil falls back to the Module profile
+-- (stage.pos + portrait offset), so the box never depends on the screenpack.
 -- (Global: used by the picker and the bracket box.)
 function f_moduleStageBoxPos(kind, dY)
     dY = tonumber(dY) or 0
     local hx, hy = nil, nil
-    if type(f_stagePortraitBoxPos) == "function" and motif
-        and motif.select_info and motif.select_info.stage then
-        hx, hy = f_stagePortraitBoxPos(motif.select_info.stage, kind, 0)
+    -- Profile (hardcoded) box, NOT motif.select_info.stage.
+    if type(f_stagePortraitBoxPos) == "function" then
+        hx, hy = f_stagePortraitBoxPos(f_stageModuleStageTable(), kind, 0)
     end
     local bx = tonumber(TOURNAMENT_STAGE_BG_MODULE_X)
     local by = tonumber(TOURNAMENT_STAGE_BG_MODULE_Y)
     if bx ~= nil then hx = bx end
     if by ~= nil then hy = by end
     local rx, ry = (hx or 0), (hy or 0) + dY
+    -- Module box offset (config-driven; moves the whole box: bg, random,
+    -- portrait sprite). Only applies in Module mode (this fn is only
+    -- called when f_useModuleStageBg() is true).
+    local boxOx = tonumber(tournament and tournament.stageBoxOffsetX) or 0
+    local boxOy = tonumber(tournament and tournament.stageBoxOffsetY) or 0
+    rx = rx + boxOx
+    ry = ry + boxOy
     -- One-time log (1280-space base + manual values as authored).
     if type(tournament) == "table" and not tournament.modulePosLogged then
         tournament.modulePosLogged = true
@@ -8787,6 +9246,37 @@ function f_useModuleStageBg()
     local v = tostring(tournament.stagePortraitBg or ""):lower()
     -- "Module", "Module 2", legacy keys that start with "module"
     return v == "module" or v:match("^module") ~= nil
+end
+
+-- Resolve the WINDOW clipping rect (native select.stage.portrait.window
+-- equivalent). kind "sprite" (stage portrait): explicit
+-- TOURNAMENT_STAGE_BG_MODULE_WINDOW override, else the motif window of the
+-- params block handed to f_drawScreenpackStageAnim (the SAME block the
+-- engine used when materializing the anim -- the native select re-applies
+-- it on every entry, so mirroring it per frame is the default behavior).
+-- kind "bg"/"random"/"loading" (Module SFF art): override ONLY -- the motif
+-- has no window for art the module itself supplies.
+-- Returns x1, y1, x2, y2 or nil (nil = full-screen window, no clipping).
+-- (Global: the main chunk has a 200 locals limit.)
+function f_stageModuleWindowRect(kind, params)
+    local ov = TOURNAMENT_STAGE_BG_MODULE_WINDOW
+    local x1, y1, x2, y2
+    if type(ov) == "table" then
+        x1, y1, x2, y2 = tonumber(ov[1]), tonumber(ov[2]), tonumber(ov[3]), tonumber(ov[4])
+    elseif type(ov) == "string" then
+        x1, y1, x2, y2 = ov:match("^%s*(-?%d+)%s*,%s*(-?%d+)%s*,%s*(-?%d+)%s*,%s*(-?%d+)%s*$")
+        x1, y1, x2, y2 = tonumber(x1), tonumber(y1), tonumber(x2), tonumber(y2)
+    end
+    if x1 ~= nil and y1 ~= nil and x2 ~= nil and y2 ~= nil then
+        return x1, y1, x2, y2
+    end
+    if kind ~= "sprite" then return nil end
+    if TOURNAMENT_STAGE_BG_MODULE_USE_NATIVE == false then return nil end
+    local w = (type(params) == "table") and params.window or nil
+    if type(w) ~= "table" or #w < 4 then return nil end
+    x1, y1, x2, y2 = tonumber(w[1]), tonumber(w[2]), tonumber(w[3]), tonumber(w[4])
+    if x1 == nil or y1 == nil or x2 == nil or y2 == nil then return nil end
+    return x1, y1, x2, y2
 end
 
 -- Draws one module stage BG (kind "bg"|"random"|"loading") in FIXED
@@ -8820,21 +9310,21 @@ function f_drawStageBgModule(kind, x, y)
     local mdx = tonumber(TOURNAMENT_STAGE_BG_MODULE_DX) or 0
     local mdy = tonumber(TOURNAMENT_STAGE_BG_MODULE_DY) or 0
     if animSetPos then animSetPos(anim, x + mdx, y + mdy) end
+    -- Module-art clipping: only the explicit override applies (the motif has
+    -- no window for art the module supplies itself). Anim localcoord is the
+    -- fixed 1280-space the rect is authored in.
+    if type(animSetWindow) == "function" then
+        local wx1, wy1, wx2, wy2 = f_stageModuleWindowRect(kind)
+        if wx1 ~= nil then
+            pcall(animSetWindow, anim, wx1, wy1, wx2, wy2)
+        else
+            local fw, fh = f_stageAnimFullScreenWindow(true)
+            pcall(animSetWindow, anim, 0, 0, fw, fh)
+        end
+    end
     pcall(animDraw, anim)
 end
 
--- Screenpack stage art carries the motif layerno (system.def
--- stage.portrait.*.layerno = 2). The engine flushes the Lua draw queue by
--- layer in ASCENDING order (0, then 1, then 2...) and, inside one layer, in
--- call order. Every Misc menu element (rects, texts, arrows) is layer 0, so
--- ANY screenpack layer >= 1 still paints over the menu. While the overlay
--- menu is open the stage art is drawn at layer 0 instead: the bracket is
--- redrawn BEFORE the menu in the same frame (drawBehind), so call order
--- puts the box/sprites under the menu overlay. animDraw snapshots the anim
--- (layerno included) at queue time, so restoring the motif value right
--- after is safe (shared AnimData: never leak the temp layer into the
--- native select screen). Module SFF anims are fresh (layer 0): untouched.
--- (Global: the main chunk has a 200 locals limit.)
 -- Authoritative restore of native stage portrait scales (engine
 -- animReset): used when STAGE PORTRAIT SCALE returns to 1.0, so the true
 -- motif default comes back (our per-frame restore only knows the assumed
@@ -8848,15 +9338,58 @@ function f_resetTournamentStagePortraits()
     end
 end
 
+-- Draws one stage anim (portrait sprite or the screenpack bg/random/loading
+-- boxes) and then hands the anim back exactly as the engine left it.
+-- LAYERNO: screenpack art carries the motif layerno (system.def
+-- stage.portrait.*.layerno = 2), Module art the profile one. The engine
+-- flushes the Lua draw queue by layer in ASCENDING order (0, then 1, then
+-- 2...) and, inside one layer, in call order. Every Misc menu element
+-- (rects, texts, arrows) is layer 0, so ANY layer >= 1 still paints over the
+-- menu. While the overlay menu is open the stage art is drawn at layer 0
+-- instead: the bracket is redrawn BEFORE the menu in the same frame
+-- (drawBehind), so call order puts the box/sprites under the menu overlay.
+-- animDraw snapshots the anim (layerno included) at queue time, so
+-- restoring the motif value right after is safe (shared AnimData: never leak
+-- the temp layer into the native select screen). Module SFF anims are fresh
+-- (layer 0) and never reach this function: see f_drawStageBgModule.
+-- (Global: the main chunk has a 200 locals limit.)
 function f_drawScreenpackStageAnim(anim, params, x, y, stageRef, isPortrait)
     if anim == nil or type(main.f_animPosDraw) ~= "function" then return end
-    local motifLayer = 2
+    -- Module mode (portrait sprite only): `params` IS the hardcoded profile,
+    -- so pos/scale/window/layerno come from TournamentMode.lua itself and the
+    -- anim is re-based on the fixed 1280x720 reference space -- identical on
+    -- every screenpack. `motParams` holds what the engine materialized from
+    -- the loaded screenpack; it is handed back after the draw because the
+    -- SAME AnimData powers the native select screen.
+    local moduleMode = (isPortrait == true) and f_useModuleStageBg() == true
+    local refW = tonumber(TOURNAMENT_REFERENCE_WIDTH) or 1280
+    local refH = tonumber(TOURNAMENT_REFERENCE_HEIGHT) or 720
+    local motParams = params
+    if moduleMode then
+        if motif and motif.select_info and motif.select_info.stage
+            and motif.select_info.stage.portrait then
+            motParams = motif.select_info.stage.portrait
+        end
+        if type(animSetLocalcoord) == "function" then
+            pcall(animSetLocalcoord, anim, refW, refH)
+        end
+    end
+    -- Layer for this draw: the params block's (motif in Screenpack mode, the
+    -- Module profile in Module mode), forced to 0 while the Misc overlay is
+    -- open so the menu paints on top.
+    local drawLayer = 2
     if type(params) == "table" and tonumber(params.layerno) ~= nil then
-        motifLayer = tonumber(params.layerno)
+        drawLayer = tonumber(params.layerno)
+    end
+    -- Layer the anim must be left at for the native select screen.
+    local nativeLayer = drawLayer
+    if moduleMode and type(motParams) == "table"
+        and tonumber(motParams.layerno) ~= nil then
+        nativeLayer = tonumber(motParams.layerno)
     end
     local miscOpen = (type(tournament) == "table" and tournament.overlayMenuOpen == true)
     if type(animSetLayerno) == "function" then
-        pcall(animSetLayerno, anim, miscOpen and 0 or motifLayer)
+        pcall(animSetLayerno, anim, miscOpen and 0 or drawLayer)
     end
     -- Stage portrait scale (Misc > Visual > STAGE PORTRAIT SCALE):
     -- final = motif BASE × menu factor. Menu default 1.0 = base unchanged
@@ -8926,7 +9459,13 @@ function f_drawScreenpackStageAnim(anim, params, x, y, stageRef, isPortrait)
                 slc = tonumber(st.localcoord)
             end
             local mlc = 1280
-            if motif and motif.info and type(motif.info.localcoord) == "table" then
+            if moduleMode then
+                -- Module re-bases the anim on the reference space, so the
+                -- motif/stage localcoord ratio must use the reference width
+                -- (never the loaded screenpack's, which is what made the
+                -- Module portrait resize itself per screenpack).
+                mlc = refW
+            elseif motif and motif.info and type(motif.info.localcoord) == "table" then
                 mlc = tonumber(motif.info.localcoord[1]) or 1280
             end
             if slc and slc > 0 and mlc and mlc > 0 then
@@ -8948,12 +9487,79 @@ function f_drawScreenpackStageAnim(anim, params, x, y, stageRef, isPortrait)
     if wantScale and haveBase and type(animSetScale) == "function" then
         pcall(animSetScale, anim, spsBaseX * spsF, spsBaseY * spsF)
     end
-    pcall(main.f_animPosDraw, anim, x, y)
-    if wantScale and haveBase and type(animSetScale) == "function" then
-        pcall(animSetScale, anim, spsBaseX, spsBaseY)
+    -- WINDOW clipping (re-applied every frame: cursor animResets wipe it).
+    -- The rect is SCREEN-absolute in the anim's own local space, so it has to
+    -- be authored in the space the sprite actually draws in: Module mode uses
+    -- the profile rect, shifted to follow the module box (FOLLOW_BOX -- the
+    -- box is parked elsewhere on screen, and an unshifted rect clips the
+    -- wrong rows); Screenpack mode uses the motif rect unshifted, exactly as
+    -- the native select does.
+    if type(animSetWindow) == "function" then
+        local wx1, wy1, wx2, wy2 = f_stageModuleWindowRect(
+            isPortrait == true and "sprite" or "block", params)
+        if wx1 ~= nil then
+            if moduleMode and TOURNAMENT_STAGE_BG_MODULE_WINDOW_FOLLOW_BOX ~= false then
+                local prof = f_stageModuleStageTable()
+                local stgPos = (prof and prof.pos) or {0, 0}
+                local off = (params and params.offset) or {0, 0}
+                local dx = (tonumber(x) or 0) - ((tonumber(stgPos[1]) or 0) + (tonumber(off[1]) or 0))
+                local dy = (tonumber(y) or 0) - ((tonumber(stgPos[2]) or 0) + (tonumber(off[2]) or 0))
+                wx1, wy1, wx2, wy2 = wx1 + dx, wy1 + dy, wx2 + dx, wy2 + dy
+            elseif not moduleMode and isPortrait == true then
+                -- SCREENPACK ORIGINAL: the motif window is authored around the
+                -- NATIVE select position (stage.pos + portrait.offset). This
+                -- module parks the box lower (dY3), so the unshifted rect cut
+                -- the bottom/top off the portrait. Move it by the very same
+                -- delta used for the draw; native dimensions stay untouched.
+                local sm = motif and motif.select_info and motif.select_info.stage
+                local stgPos = (sm and sm.pos) or {0, 0}
+                local off = (type(params) == "table" and params.offset) or {0, 0}
+                local dx = (tonumber(x) or 0) - ((tonumber(stgPos[1]) or 0) + (tonumber(off[1]) or 0))
+                local dy = (tonumber(y) or 0) - ((tonumber(stgPos[2]) or 0) + (tonumber(off[2]) or 0))
+                wx1, wy1, wx2, wy2 = wx1 + dx, wy1 + dy, wx2 + dx, wy2 + dy
+            end
+            pcall(animSetWindow, anim, wx1, wy1, wx2, wy2)
+        else
+            local fw, fh = f_stageAnimFullScreenWindow(moduleMode)
+            pcall(animSetWindow, anim, 0, 0, fw, fh)
+        end
     end
-    if miscOpen and type(animSetLayerno) == "function" then
-        pcall(animSetLayerno, anim, motifLayer)
+    pcall(main.f_animPosDraw, anim, x, y)
+    -- Hand back everything the native select screen expects (shared AnimData).
+    if type(animSetWindow) == "function" then
+        local mw = (type(motParams) == "table") and motParams.window or nil
+        local n1, n2, n3, n4
+        if type(mw) == "table" then
+            n1 = tonumber(mw[1])
+            n2 = tonumber(mw[2])
+            n3 = tonumber(mw[3])
+            n4 = tonumber(mw[4])
+        end
+        if n1 ~= nil and n2 ~= nil and n3 ~= nil and n4 ~= nil then
+            pcall(animSetWindow, anim, n1, n2, n3, n4)
+        else
+            local fw, fh = f_stageAnimFullScreenWindow(false)
+            pcall(animSetWindow, anim, 0, 0, fw, fh)
+        end
+    end
+    if wantScale and type(animSetScale) == "function" then
+        if moduleMode then
+            local nx, ny = f_stagePortraitMaterialScale(motParams, stageRef,
+                (motif and motif.info and motif.info.localcoord
+                    and tonumber(motif.info.localcoord[1])) or refW)
+            if nx ~= nil then
+                pcall(animSetScale, anim, nx, ny)
+            end
+        elseif haveBase then
+            pcall(animSetScale, anim, spsBaseX, spsBaseY)
+        end
+    end
+    if moduleMode and type(animSetLocalcoord) == "function" then
+        local mw, mh = f_motifLocalcoordNow()
+        pcall(animSetLocalcoord, anim, mw, mh)
+    end
+    if (miscOpen or moduleMode) and type(animSetLayerno) == "function" then
+        pcall(animSetLayerno, anim, nativeLayer)
     end
 end
 
@@ -9376,6 +9982,9 @@ function f_updatePaletteShownMember()
     end
     if type(tournamentPortraitLastAnim) == "table" then
         for k in pairs(tournamentPortraitLastAnim) do tournamentPortraitLastAnim[k] = nil end
+    end
+    if type(tournamentPortraitLastAnimChar) == "table" then
+        for k in pairs(tournamentPortraitLastAnimChar) do tournamentPortraitLastAnimChar[k] = nil end
     end
     if type(tournamentNextPortraitCache) == "table" then
         for k in pairs(tournamentNextPortraitCache) do tournamentNextPortraitCache[k] = nil end
@@ -10493,8 +11102,13 @@ function f_seedPickIntoCursorBracket(bracket)
         local okI, idv = pcall(f_participantId, participant)
         if okI then pid = idv end
     end
+    local oldCharPath = participant.path  -- cache keys of the OUTGOING fighter
     participant.path = team[1]
     participant.ref = ref
+    -- Apply picked palette now (bracket reads participant.pal/pals first).
+    participant.pals = {}
+    for i = 1, #pals do participant.pals[i] = tonumber(pals[i]) or 1 end
+    participant.pal = tonumber(participant.pals[1]) or 1
     if pid ~= nil and isH then
         -- Human slot: team/pals follow the PLAYER id (fights read
         -- humanTeams); typed ID and picked flag stay untouched.
@@ -10543,11 +11157,63 @@ function f_seedPickIntoCursorBracket(bracket)
                 end
             end
         end
+        -- CHAR SWITCH: the palette cache is keyed by SLOT (id) + palette, not
+        -- by char, so a fresh pick into this cell reuses the previous fighter's
+        -- palette-converted anim (drawPortrait's fast path and LastAnim do the
+        -- same). Drop EVERY per-slot art cache, for all kinds, not just cell.
         if type(tournamentNextPortraitCache) == "table" then
             tournamentNextPortraitCache[pid] = nil
         end
         tournament.portraitCache = tournament.portraitCache or {}
         tournament.portraitCache[pid] = nil
+        if type(tournamentRefVerified) == "table" then tournamentRefVerified[participant] = nil end
+        if type(tournamentPortraitPlaced) == "table" then tournamentPortraitPlaced[tostring(pid)] = nil end
+        if type(f_participantKey) == "function" then
+            local okK, slotKey = pcall(f_participantKey, participant)
+            if okK and slotKey ~= nil then tournamentPortraitPlaced[tostring(slotKey)] = nil end
+        end
+        for _, kind in ipairs({"cell", "pair", "big", "win", "vs"}) do
+            local base = tostring(kind) .. ":" .. tostring(pid)
+            if type(tournamentPortraitPalCache) == "table" then
+                for k in pairs(tournamentPortraitPalCache) do
+                    if type(k) == "string" and k:sub(1, #base + 1) == base .. ":" then
+                        tournamentPortraitPalCache[k] = nil
+                    end
+                end
+            end
+            if type(tournamentPortraitPalEntry) == "table" then
+                tournamentPortraitPalEntry[base] = nil
+            end
+            if type(tournamentPortraitLastAnim) == "table" then
+                tournamentPortraitLastAnim[base] = nil
+            end
+            if type(tournamentPortraitLastAnimChar) == "table" then
+                tournamentPortraitLastAnimChar[base] = nil
+            end
+            local memberBase = base .. ":m"
+            if type(tournamentPortraitPalCache) == "table" then
+                for k in pairs(tournamentPortraitPalCache) do
+                    if type(k) == "string" and k:sub(1, #memberBase) == memberBase then
+                        tournamentPortraitPalCache[k] = nil
+                    end
+                end
+            end
+        end
+        -- Path-keyed art caches of the outgoing fighter (the incoming one has
+        -- no entry yet, but clear it too in case it appeared elsewhere before).
+        local pathsToClear = {}
+        if type(oldCharPath) == "string" and oldCharPath ~= "" then pathsToClear[#pathsToClear + 1] = oldCharPath end
+        if type(team[1]) == "string" and team[1] ~= "" then pathsToClear[#pathsToClear + 1] = team[1] end
+        for _, cp in ipairs(pathsToClear) do
+            if type(cp) == "string" and cp ~= "" then
+                local lowerPath = string.lower(cp)
+                if type(tournamentPortrait9000Cache) == "table" then tournamentPortrait9000Cache[lowerPath] = nil end
+                if type(tournamentPortrait9001Cache) == "table" then tournamentPortrait9001Cache[lowerPath] = nil end
+                if type(tournamentAnimatedPortraitCache) == "table" then tournamentAnimatedPortraitCache[cp] = nil end
+                if type(tournamentAnimatedRefCache) == "table" then tournamentAnimatedRefCache[cp] = nil end
+                if type(tournamentWinPoseCache) == "table" then tournamentWinPoseCache[cp] = nil end
+            end
+        end
     end
     return true
 end
@@ -10621,6 +11287,9 @@ function f_redrawSeedBracket(bracket)
     if type(bracket) ~= "table" or type(bracket.rounds) ~= "table" then return false end
     local r1 = bracket.rounds[1]
     if type(r1) ~= "table" then return false end
+    -- Collect EVERY fighter, including bye slots (single-side matches):
+    -- with byes the old both-sides-only collect kept just the real fights,
+    -- so the shuffle was a no-op (e.g. 65 players: 63 byes + 1 real fight).
     local parts = {}
     for _, side in ipairs({"left", "right"}) do
         local ms = r1[side]
@@ -10641,14 +11310,36 @@ function f_redrawSeedBracket(bracket)
             parts[i], parts[j] = parts[j], parts[i]
         end
     end
+    -- Refill in the same layout the builder used: per side, the LAST matches
+    -- were byes (b = nil). Keep each side's bye count, real fights first.
+    -- Snapshot each side's bye layout BEFORE overwriting anything.
+    local byeLayout = {}
+    for _, side in ipairs({"left", "right"}) do
+        local ms = r1[side]
+        local layoutFlags = {}
+        if type(ms) == "table" then
+            for mi = 1, #ms do
+                local mm = ms[mi]
+                layoutFlags[mi] = type(mm) == "table" and mm.b == nil
+            end
+        end
+        byeLayout[side] = layoutFlags
+    end
     local k = 1
     for _, side in ipairs({"left", "right"}) do
         local ms = r1[side]
         if type(ms) == "table" then
-            for _, m in ipairs(ms) do
+            local layoutFlags = byeLayout[side]
+            for mi = 1, #ms do
+                local m = ms[mi]
                 if type(m) == "table" then
-                    m.a = parts[k]; k = k + 1
-                    m.b = parts[k]; k = k + 1
+                    if layoutFlags[mi] then
+                        m.a = parts[k]; k = k + 1
+                        m.b = nil
+                    else
+                        m.a = parts[k]; k = k + 1
+                        m.b = parts[k]; k = k + 1
+                    end
                     m.winner = nil
                 end
             end
@@ -15382,7 +16073,7 @@ if championMode then
     end
 
     local function f_buildBracketHint()
-        local myB = f_menuKeySpec("d", tostring(TOURNAMENT_ADVANCED_BUTTON or "d"))
+        local myB = f_menuKeySpec("c", tostring(TOURNAMENT_CONFIG_BUTTON or "c"))
         local mmB = f_menuKeySpec("w", tostring(TOURNAMENT_MISC_BUTTON or "w"))
         -- START no longer advances (SAVE only), so CONTINUE lists the buttons.
         local hint = "A/B/C/X/Y/Z: CONTINUE - " .. myB.disp .. ": SETTINGS - " .. mmB.disp .. ": MISC - ESC: EXIT"
@@ -15407,7 +16098,7 @@ if championMode then
         textImgSetPos(topTxt, MENU_CONFIG.hint.posX, MENU_CONFIG.hint.posY); textImgSetScale(topTxt, .20, .20)
         f_drawSubText = function()
             local stB2 = f_menuKeySpec("start", "START")
-            local myB2 = f_menuKeySpec("d", tostring(TOURNAMENT_ADVANCED_BUTTON or "d"))
+            local myB2 = f_menuKeySpec("c", tostring(TOURNAMENT_CONFIG_BUTTON or "c"))
             local mmB2 = f_menuKeySpec("w", tostring(TOURNAMENT_MISC_BUTTON or "w"))
             local xB2 = f_menuKeySpec("x", "X")
             local advX = tonumber(layout.BRACKET_HINT_ADV_X) or 100
@@ -16167,7 +16858,7 @@ local f_drawNextMatchText
         if type(animSetLocalcoord) == "function" then
         animSetLocalcoord(bg, TOURNAMENT_REFERENCE_WIDTH, TOURNAMENT_REFERENCE_HEIGHT)
         end
-        -- Screenpack Original only: live scale multiplier (bracket only;
+        -- Screenpack only: live scale multiplier (bracket only;
         -- restore returns the shared motif anim to its def scale after).
         local sc = bgScale
         if tonumber(tournament and tournament.portraitBgSprite) == 3 then
@@ -16177,6 +16868,32 @@ local f_drawNextMatchText
         animSetPos(bg, xScreen, yScreen)
         f_resetWarp(bg)
         animDraw(bg)
+    end
+
+    -- Empty-slot sprite (TournamentMode.sff group 11, index 0): the line art
+    -- drawn over the background of an empty bracket slot (bye). Same localcoord
+    -- and scale as the slot background, so it lands exactly on the cell.
+    -- Plain AIR (no blend): f_getTournamentSffFrameAnim adds blend "A", which
+    -- made this sprite invisible in the earlier test. The cached anim is keyed
+    -- in the same cache the plain getter uses, so both paths share it.
+    local function drawEmptySlotSprite(xScreen, yScreen)
+        if not xScreen or not yScreen then return end
+        local an = nil
+        if type(f_getStageBgModuleAnim) == "function" then
+            an = f_getStageBgModuleAnim(11, 0)
+        end
+        if not an then return end
+        if type(animSetLocalcoord) == "function" then
+            animSetLocalcoord(an, TOURNAMENT_REFERENCE_WIDTH, TOURNAMENT_REFERENCE_HEIGHT)
+        end
+        local esc = bgScale
+        if tonumber(tournament and tournament.portraitBgSprite) == 3 then
+            esc = esc * (tonumber(tournament.screenpackBgScale) or 1)
+        end
+        if animSetScale then animSetScale(an, esc, esc) end
+        if animUpdate then animUpdate(an) end
+        if animSetPos then animSetPos(an, xScreen, yScreen) end
+        pcall(animDraw, an)
     end
 
  -- =====================================================================
@@ -16214,6 +16931,10 @@ end
 -- raw source anim) keeps the animation frame, so changing a palette does not
 -- restart the Action 0 animation. (Global: main chunk near the locals limit.)
 tournamentPortraitLastAnim = tournamentPortraitLastAnim or {}
+-- Same slot key -> char path of the anim stored above. A palette tweak reuses
+-- lastA to keep Action 0 on its current frame; a CHAR SWITCH must not (the
+-- old anim would be palette-swapped and drawn as if it were the new fighter).
+tournamentPortraitLastAnimChar = tournamentPortraitLastAnimChar or {}
 function f_participantPalBaseKey(participant, kind, charPathHint)
     local base = nil
     if type(f_participantKey) == "function" then
@@ -16395,12 +17116,13 @@ function f_applyParticipantPalette(participant, anim, kind)
     if type(cached) == "table" and cached.pal == pal and cached.anim ~= nil then
         -- Re-select ACT only for animated kinds (Action 0 / win pose):
         -- animUpdate can reset the map. Static cell portraits keep the ACT.
-        if kind ~= "cell" and cached.shared ~= true and type(animSetColorPalette) == "function" then
+        if cached.shared ~= true and type(animSetColorPalette) == "function" then
             local okS, ret = pcall(animSetColorPalette, cached.anim, pal)
             if okS and ret ~= nil then cached.anim = ret end
         end
         if type(tournamentPortraitLastAnim) == "table" then
             tournamentPortraitLastAnim[bkey] = cached.anim
+            tournamentPortraitLastAnimChar[bkey] = charPath
         end
         return cached.anim
     end
@@ -16431,9 +17153,20 @@ function f_applyParticipantPalette(participant, anim, kind)
     -- LAST DRAWN anim instead: it carries the current frame, so the portrait
     -- keeps playing when the palette changes.
     local copySrc = anim
+    -- Slot key (id) is reused when the user picks a new char into the same
+    -- bracket cell. tournamentPortraitLastAnim[bkey] then still holds the
+    -- PREVIOUS fighter's anim; animPrepare(copySrc, newRef) copies that old
+    -- art and only swaps its palette, so the cell kept showing the old portrait
+    -- while the next-match panel/name correctly showed the new char. Reuse
+    -- lastA ONLY when it was recorded for this same char path.
     if type(tournamentPortraitLastAnim) == "table" then
         local lastA = tournamentPortraitLastAnim[bkey]
-        if lastA ~= nil and lastA ~= anim then copySrc = lastA end
+        local lastPath = type(tournamentPortraitLastAnimChar) == "table"
+            and tournamentPortraitLastAnimChar[bkey] or nil
+        if lastA ~= nil and lastA ~= anim
+           and (lastPath == nil or tostring(lastPath) == tostring(charPath)) then
+            copySrc = lastA
+        end
     end
     local isSffNewAnim = (tournamentSffNewAnims[anim] == true)
     -- The ACTs must live in the Sff THIS anim draws from. start.loadPalettes
@@ -16444,7 +17177,7 @@ function f_applyParticipantPalette(participant, anim, kind)
     -- sffNew never receives them, and animSetColorPalette then maps to index 0
     -- (default colors). Force the load once per source anim, BEFORE animPrepare
     -- copies the Sff. Cells keep the plain official path.
-    if kind ~= "cell" and type(animLoadPalettes) == "function"
+    if type(animLoadPalettes) == "function"
         and not tournamentActsLoadedForAnim[anim] then
         tournamentActsLoadedForAnim[anim] = true
         pcall(animLoadPalettes, anim, ref)
@@ -16452,8 +17185,8 @@ function f_applyParticipantPalette(participant, anim, kind)
     -- start.loadPalettes only calls animLoadPalettes when the char ref is not
     -- in LoadedPals yet. For an sffNew anim that guard is wrong (its Sff never
     -- received the ACTs), so those anims use the manual sequence below.
-    if (not isSffNewAnim) and start and type(start.loadPalettes) == "function" then
-        local okL, res = pcall(start.loadPalettes, copySrc, ref, pal)
+    if (not isSffNewAnim) and start and (type(start.f_loadPalettes) == "function" or type(start.loadPalettes) == "function") then
+        local okL, res = pcall(start.f_loadPalettes or start.loadPalettes, copySrc, ref, pal)
         if not tournamentPortraitPalDbg[pkey .. ":diag"] then
             tournamentPortraitPalDbg[pkey .. ":diag"] = true
             if TOURNAMENT_PAL_DEBUG then
@@ -16510,6 +17243,7 @@ function f_applyParticipantPalette(participant, anim, kind)
     if bkey ~= nil then tournamentPortraitPalEntry[bkey] = tournamentPortraitPalCache[pkey] end
     if type(tournamentPortraitLastAnim) == "table" then
         tournamentPortraitLastAnim[bkey] = target
+        tournamentPortraitLastAnimChar[bkey] = charPath
     end
     if not tournamentPortraitPalDbg[pkey] then
         tournamentPortraitPalDbg[pkey] = true
@@ -16547,6 +17281,12 @@ local function drawPortrait(participant, xScreen, yScreen, facing)
     end
     if fastAnim ~= nil then
         if animUpdate then animUpdate(fastAnim) end
+        if type(f_touchParticipantPalette) == "function" then
+
+            pcall(f_touchParticipantPalette, participant, fastAnim, "cell")
+
+        end
+
         local drawX = xScreen
         if facing == -1 then
             drawX = xScreen + facingOff + (layout.bPortraitOffsetX or 0)
@@ -16838,6 +17578,8 @@ end
     end
     local confirmEdge = makeEdge(function() return f_checkConfirmInput() end)
     local cancelEdge = makeEdge(function() return f_checkCancelInput() end)
+    local cfgKey = string.lower(tostring(TOURNAMENT_CONFIG_BUTTON or "c"))
+    -- D = seeding EDIT/PICK (unchanged). C = config menu, polled separately.
     local advancedEdge = makeEdge(function()
         if f_isButtonPressed and f_isButtonPressed('d') then return true end
         if main and main.t_cmd and commandGetState then
@@ -16846,6 +17588,16 @@ end
         end
         if getKey and f_menuKeyDown and f_menuKeyDown("d") then return true end
         if getInput and (getInput(f_menuSide(), 'd') or getInput(f_menuSide(), '$d')) then return true end
+        return false
+    end)
+    local configEdge = makeEdge(function()
+        if f_isButtonPressed and f_isButtonPressed(cfgKey) then return true end
+        if main and main.t_cmd and commandGetState then
+            local ccmd = main.t_cmd[f_menuSide()]
+            if ccmd and commandGetState(ccmd, cfgKey) then return true end
+        end
+        if getKey and f_menuKeyDown and f_menuKeyDown(cfgKey) then return true end
+        if getInput and (getInput(f_menuSide(), cfgKey) or getInput(f_menuSide(), '$' .. cfgKey)) then return true end
         return false
     end)
     local miscKeyLower = string.lower(tostring(TOURNAMENT_MISC_BUTTON or "x"))
@@ -16872,28 +17624,25 @@ end
         if getInput and (getInput(f_menuSide(), saveKeyLower) or getInput(f_menuSide(), '$' .. saveKeyLower)) then return true end
         return false
     end)
-    -- D = CONFIGURAÇÃO / SAVE (abre o menu Misc Settings, aba Save/Load primeiro).
-    -- Nunca avança o torneio. Checado ANTES do confirmEdge para que D nunca
-    -- caia no CONTINUE. Cobre todos os canais que o D usa: tecla 'd', joystick
-    -- 'd' e o input mapeado do lado atual.
+    -- C = CONFIGURAÇÃO / SAVE (abre o menu Misc Settings, aba Save/Load primeiro).
+    -- Nunca avança o torneio. Checado ANTES do confirmEdge para que C nunca
+    -- caia no CONTINUE. D/W ficam livres para o ciclo de stages do slot.
     -- START ('s') segue confirmEdge abaixo (CONTINUE), nunca abre configurações.
-    -- A/B/C/X/Y/Z keep advancing via confirmEdge below.
     local startSaveEdge = makeEdge(function()
-        if f_menuKeyDown and f_menuKeyDown('d') then return true end
-        if type(f_joystickCmdDown) == "function" and f_joystickCmdDown('d') then return true end
-        if main and main.f_inputPay and main.f_inputPay(1) then return true end
+        if f_menuKeyDown and f_menuKeyDown(cfgKey) then return true end
+        if type(f_joystickCmdDown) == "function" and f_joystickCmdDown(cfgKey) then return true end
         if getInput then
             local okS, sd = pcall(f_menuSide)
             local side = (okS and sd) or 1
-            local ok1, v1 = pcall(getInput, side, 'd')
+            local ok1, v1 = pcall(getInput, side, cfgKey)
             if ok1 and v1 then return true end
-            local ok2, v2 = pcall(getInput, side, '$d')
+            local ok2, v2 = pcall(getInput, side, '$' .. cfgKey)
             if ok2 and v2 then return true end
         end
         if main and main.t_cmd and commandGetState then
             local mcmd = main.t_cmd[f_menuSide()]
             if mcmd then
-                local okC, vc = pcall(commandGetState, mcmd, 'd')
+                local okC, vc = pcall(commandGetState, mcmd, cfgKey)
                 if okC and vc then return true end
             end
         end
@@ -16924,6 +17673,7 @@ end
             if scmd and commandGetState(scmd, 's') then return true end
         end
         if getKey and f_menuKeyDown and f_menuKeyDown('start') then return true end
+        if type(f_joystickCmdDown) == "function" and f_joystickCmdDown("start") then return true end
         if getInput then
             local okS, sd = pcall(f_menuSide)
             local side = (okS and sd) or 1
@@ -17001,6 +17751,7 @@ end
         local confirmTrig = confirmEdge()
         local cancelTrig = cancelEdge()
         local advancedTrig = advancedEdge()
+        local configTrig = configEdge()
         local miscTrig = miscEdge()
         local saveTrig = saveEdge()
         local enterSwapTrig = enterSwapEdge()
@@ -17015,6 +17766,40 @@ end
         -- usually doubles as the player's START binding, so startSaveEdge
         -- fires on the same press and would open the settings menu.
         local stepTrig = (enterAdvTrig or confirmTrig)
+        -- Advance gate (entry): while the advance press that opened this
+        -- bracket view is still held, it cannot advance/launch again.
+        -- Clears on release (keyboard + joystick); the next advance then
+        -- needs a fresh press. ENTER is not gated (physical RETURN only).
+        if type(tournament) == "table" and tournament.advanceGateHeld then
+            local heldNow = false
+            if type(f_checkConfirmInput) == "function" and f_checkConfirmInput() then heldNow = true end
+            if type(f_joystickCmdDown) == "function" then
+                for _, gateCmd in ipairs({ "start", "a", "b", "x", "y", "z" }) do
+                    local okG, vG = pcall(f_joystickCmdDown, gateCmd)
+                    if okG and vG then heldNow = true break end
+                end
+            end
+            if heldNow then
+                stepTrig = enterAdvTrig or false
+                confirmTrig = false
+                seedStartTrig = false
+            else
+                tournament.advanceGateHeld = nil
+            end
+        end
+        -- Colour-to-stage drain: while the confirming press is still held,
+        -- it cannot advance/launch from the stage step. Clears on release.
+        if type(tournament) == "table" and tournament.stageDrainUntilRelease then
+            local heldNow = false
+            if type(f_checkConfirmInput) == "function" and f_checkConfirmInput() then heldNow = true end
+            if type(f_joystickCmdDown) == "function" and f_joystickCmdDown("start") then heldNow = true end
+            if heldNow then
+                stepTrig = enterAdvTrig or false
+                confirmTrig = false
+            else
+                tournament.stageDrainUntilRelease = nil
+            end
+        end
         -- Player vs CPU on the stage step: only the controller picked in
         -- "Select input keys:" may confirm/launch. The physical ENTER is a
         -- shared key and keeps working.
@@ -17199,11 +17984,19 @@ end
                 elseif res == "cancelled" then sndCancel() end
             end
         elseif tournament and tournament.seeding
-            and (advancedTrig or enterAdvTrig or seedStartTrig) then
+            and (advancedTrig or configTrig or enterAdvTrig or seedStartTrig or confirmTrig) then
             -- SEEDING SCREEN (the bracket edit before the tournament starts):
-            --   D     = EDIT mode / PICK a char into the cursor slot
+            --   D / C = EDIT mode / PICK a char into the cursor slot
             --   START = begin the tournament (the hint shows START there)
-            if advancedTrig then
+            --   A/B/X/Y/Z = also begin it when NOT editing (Android's touch
+            --   overlay has those buttons but may lack a START/ENTER binding),
+            --   and pick a char while editing (same as D), except START.
+            -- START (keyboard OR joystick) always means "begin", even while
+            -- editing: enterAdvTrig covers the joystick START/ENTER and
+            -- seedStartTrig the configured start key.
+            if advancedTrig or configTrig
+                or (confirmTrig and not tournament.cellEdit
+                    and not seedStartTrig and not enterAdvTrig) then
                 if tournament.cellEdit then
                     -- Edit-mode D: native select (titled CPU) into cursor slot.
                     sndMove()
@@ -17221,17 +18014,44 @@ end
                     end
                     sndMove()
                 end
-            else
+            elseif seedStartTrig or enterAdvTrig then
                 -- START/ENTER: leaves seeding (the tournament begins from here;
                 -- fights still advance via CONTINUE, never auto-launched).
+                if type(f_waitForRelease) == "function" then f_waitForRelease() end
+                -- Extra drain: keep waiting while START/confirm channels are still
+                -- held (joystick START can linger and leak into the next bracket).
+                local function _heldStartOrConfirm()
+                    if type(f_joystickCmdDown) == "function" and f_joystickCmdDown("start") then return true end
+                    if type(f_isButtonPressed) == "function" and f_isButtonPressed('s') then return true end
+                    if getKey and f_menuKeyDown and f_menuKeyDown('start') then return true end
+                    if type(f_checkConfirmInput) == "function" and f_checkConfirmInput() then return true end
+                    if type(f_physicalEnterDown) == "function" and f_physicalEnterDown() then return true end
+                    return false
+                end
+                local _drain = 0
+                while _heldStartOrConfirm() and _drain < 240 do
+                    if main and main.f_cmdInput then main.f_cmdInput() end
+                    refresh()
+                    _drain = _drain + 1
+                end
                 tournament.seeding = false
                 tournament.cellEdit = false
                 tournament.seedGrab = nil
+                -- AUTOSAVE AT START: f_tournamentRun()'s own autosave happened
+                -- while seeding was still true (so f_autoSaveTournamentState
+                -- skipped it), and the next one only ran after the first fight.
+                -- The bracket is final NOW: write slot 0 on this exact press so
+                -- CONTINUE works even if the game closes before match 1.
+                if type(f_autoSaveTournamentState) == "function" then
+                    pcall(f_autoSaveTournamentState, bracket, currentRound, saveP1Ref, savePlayerAlive)
+                end
                 if type(f_playTournamentMusic) == "function" then
                     f_playTournamentMusic("bracket")
                 end
                 sndDone()
             end
+            -- Other confirm buttons while editing (A/B/X/Y/Z) are consumed here
+            -- so they do not start the tournament; X swap is handled above.
         elseif enterAdvTrig and not (tournament and tournament.seeding) then
             -- Physical ENTER advances like the 6 keys, even when it doubles
             -- as the menu START binding (that binding would otherwise win
@@ -17242,10 +18062,10 @@ end
             sndDone()
         elseif startSaveTrig then
             if tournament and tournament.seeding then
-                -- Seeding: D is the EDIT/PICK key (handled above); the press
-                -- is consumed here so it never reaches the config menu.
+                -- Seeding: D/C are the EDIT/PICK keys (handled above); the
+                -- press is consumed here so it never reaches the config menu.
             else
-                -- D opens the config menu (Save/Load tab first).
+                -- C opens the config menu (Save/Load tab first).
                 sndDone()
                 if type(f_miscSettingsMenu) == "function" then
                     local retMus = "bracket"
@@ -17381,11 +18201,11 @@ end
                 canceled = true
                 sndCancel()
             end
-        elseif advancedTrig then
-            -- D outside the seeding screen: config menu (same as startSaveTrig
-            -- above; kept as a fallback for the other D channels).
+        elseif configTrig then
+            -- C outside the seeding screen: config menu (same as startSaveTrig
+            -- above; kept as a fallback for the other C channels).
             if not (tournament and tournament.seeding) then
-                -- D opens the config menu (Save/Load tab first).
+                -- C opens the config menu (Save/Load tab first).
                 -- (Seeding D = edit mode is handled above.)
                 sndDone()
                 if type(f_miscSettingsMenu) == "function" then
@@ -17420,9 +18240,12 @@ end
                 if type(f_redrawSeedBracket) == "function" then
                     if f_redrawSeedBracket(bracket) then sndDone() end
                 end
+            elseif tournament and tournament.stageStep == "stage" then
+                -- W is a native stage-slot key here: leave it to
+                -- start.f_stageSlotSelected(), no sound and no menu.
             else
                 sndDone()
-                -- W no longer opens the config menu (D only now).
+                -- W no longer opens the config menu (C only now).
             end
         elseif saveTrig then
             -- Z opens the config menu (Save/Load tab first).
@@ -17481,8 +18304,59 @@ end
                 end
             elseif not (tournament and tournament.seeding) and tournament.randomStage == false and type(main) == "table"
                 and type(main.t_selectableStages) == "table" and #main.t_selectableStages > 0
-                and tournament.stageStep == "stage" and f_stageBoxApplicable()
-                and type(f_makeRepeatEdge) == "function" then
+                and tournament.stageStep == "stage" and f_stageBoxApplicable() then
+                local nativeHandled = false
+                local nativeStyle = nil
+                if not f_useModuleStageBg() then nativeStyle = f_tournamentStageNativeStyle() end
+                if nativeStyle ~= nil and type(start) == "table"
+                    and type(start.f_stageMenu) == "function"
+                    and type(start.f_stageMenuRef) == "function" then
+                    -- Drive the SAME list the native stage screen uses: its
+                    -- arrows/slot keys and its cursor state.
+                    -- Wrap start.f_stageSlotSelected so SelectOptions (carousel/sliding)
+                    -- can cycle slots via our permissive D/W detector. The original
+                    -- start.f_stageSlotSelected reads getInput(-1, motif key) which
+                    -- may not see D/W in this context; our detector also checks
+                    -- f_menuKeyDown/f_isButtonPressed/getInput(side,...).
+                    -- Wrapping (instead of cycling after) lets the SelectOptions
+                    -- update its own grid/carousel portrait when it sees the cycle.
+                    local origSlotSel = start.f_stageSlotSelected
+                    local wrappedSlotSel = false
+                    if type(origSlotSel) == "function" and type(f_tournamentStageSlotCycle) == "function" then
+                        start.f_stageSlotSelected = function(group)
+                            local okO, sel, handled = pcall(origSlotSel, group)
+                            if okO and (sel == true or handled == true) then
+                                return sel, handled
+                            end
+                            local okC, cycled = pcall(f_tournamentStageSlotCycle, group)
+                            if okC and cycled == true then
+                                return false, true
+                            end
+                            if okO then return sel, handled end
+                            return false, false
+                        end
+                        wrappedSlotSel = true
+                    end
+                    local okMenu, nativeSelected, nativeSlotHandled = pcall(start.f_stageMenu)
+                    if wrappedSlotSel then start.f_stageSlotSelected = origSlotSel end
+                    local okR, refR = pcall(start.f_stageMenuRef)
+                    if okMenu then
+                        if okR and refR ~= nil then tournament.stagePickRef = refR end
+                        -- Sync stagePickIdx with the (possibly changed) native ref
+                        -- so the stage name at the bottom follows the list.
+                        if refR == nil then
+                            tournament.stagePickIdx = 0
+                        else
+                            for i = 1, f_tournamentStageMenuCount() do
+                                if f_tournamentStagePickRef(i) == refR then
+                                    tournament.stagePickIdx = i; break
+                                end
+                            end
+                        end
+                        nativeHandled = true
+                    end
+                end
+                if not nativeHandled and type(f_makeRepeatEdge) == "function" then
                 local SE = tournament.stageEdges or {}
                 tournament.stageEdges = SE
                 -- Player vs CPU: only the controller picked in "Select input
@@ -17527,7 +18401,8 @@ end
                     local rsm = motif.select_info and motif.select_info.stage_randomselect
                     if rsm == 0 then smin = 1 end
                 end
-                local smax = #main.t_selectableStages
+                local smax = f_tournamentStageMenuCount()
+                local prevRef = f_tournamentStagePickRef(tournament.stagePickIdx)
                 local moved = false
                 if SE.l() then tournament.stagePickIdx = tournament.stagePickIdx - 1; moved = true
                 elseif SE.r() then tournament.stagePickIdx = tournament.stagePickIdx + 1; moved = true
@@ -17539,8 +18414,24 @@ end
                 else
                     tournament.stagePickIdx = smin
                 end
-                if moved then
-                    local refMv = main.t_selectableStages[tournament.stagePickIdx]
+                -- STAGE SLOTS (Nightly): the native helper cycles the active
+                -- member of the group (select.def commands and cell.slot keys).
+                -- Called every stage step, exactly like start.f_stageMenu().
+                local group = nil
+                if type(main.t_selectableStageSlots) == "table" then
+                    group = main.t_selectableStageSlots[tournament.stagePickIdx]
+                end
+                local slotHandled = false
+                if group ~= nil then
+                    local okH, handled = pcall(f_tournamentStageSlotCycle, group)
+                    slotHandled = okH and handled == true
+                end
+                local refMv = f_tournamentStagePickRef(tournament.stagePickIdx)
+                -- Keep stagePickRef in sync so fight launch / versus use the
+                -- stage actually selected in module/native-plain mode (not a
+                -- stale ref left over from a carousel/sliding native session).
+                tournament.stagePickRef = refMv
+                if moved or (slotHandled and refMv ~= prevRef) then
                     if type(resetStagePortraitAnim) == "function" then
                         pcall(resetStagePortraitAnim, refMv, "anim_data")
                     end
@@ -17550,11 +18441,12 @@ end
                     end
                 end
                 do
-                    local refBo = main.t_selectableStages[tournament.stagePickIdx]
+                    local refBo = refMv
                     if refBo ~= nil and type(main.f_preloadBoostStage) == "function" then
                         pcall(main.f_preloadBoostStage, refBo)
                     end
                 end
+                end -- nativeHandled
             end
         end  -- bgOnly skips input
 
@@ -17964,6 +18856,10 @@ end
                 -- jump to the stage box THIS frame -- no third press needed.
                 -- PvCPU (single row) advances on its only press too.
                 if allOk then
+                    -- Drain: this same held press must not launch past the
+                    -- stage step next frame (needs release + a new press).
+                    if type(confirmEdge) == "function" then pcall(confirmEdge) end
+                    tournament.stageDrainUntilRelease = true
                     if type(f_stageBoxApplicable) == "function" then
                         tournament.stageStep = f_stageBoxApplicable() and "stage" or nil
                     else
@@ -18237,7 +19133,14 @@ end
             animDraw(trophy)
         end
 
-        local mainNum = BRACKET_MAIN_BY_SIZE[size]
+        -- Bracket lines sprite: use the next power of two >= size (5 -> 8,
+        -- 9 -> 16, ...); non-power sizes use byes but draw the padded bracket.
+        local spriteSize = size
+        if type(size) == "number" and BRACKET_MAIN_BY_SIZE[size] == nil then
+            spriteSize = 4
+            while spriteSize < size do spriteSize = spriteSize * 2 end
+        end
+        local mainNum = BRACKET_MAIN_BY_SIZE[spriteSize]
         if mainNum then f_drawBracketBothSides(mainNum, BRACKET_MAIN_CFG) end
         local finalNum = BRACKET_FINAL_BY_3RD[(tournament.thirdPlacePlayoff and true or false)]
         if finalNum then f_drawBracketBothSides(finalNum, BRACKET_FINAL_CFG) end
@@ -18269,6 +19172,11 @@ end
                             local m = matches[i]
                             if pos.a then drawBg(bg, pos.a.x, pos.a.y) end
                             if pos.b then drawBg(bg, pos.b.x, pos.b.y) end
+                            -- Empty slot (bye): sprite 11,0 line over the slot background.
+                            -- Round 1 only: in later rounds an empty slot just means
+                            -- the winner has not advanced yet.
+                            if r == 1 and not (m and m.a) and pos.a then drawEmptySlotSprite(pos.a.x, pos.a.y) end
+                            if r == 1 and not (m and m.b) and pos.b then drawEmptySlotSprite(pos.b.x, pos.b.y) end
                             if m then
     if m.a and pos.a then 
         drawPortrait(m.a, pos.a.x, pos.a.y, 1) 
@@ -18986,6 +19894,7 @@ end
         end
         -- Bracket stage picker display (RANDOM STAGE = NO; not on champions;
         -- hidden while seeding, returns after START).
+        local nativePreview = nil  -- function scope: used by the deferred paint below
         if not championMode and tournament.randomStage == false and type(main) == "table"
             and type(main.t_selectableStages) == "table" and #main.t_selectableStages > 0
             and not (tournament and tournament.seeding)
@@ -19013,14 +19922,48 @@ end
                 end
             end
             local spIdx = tonumber(tournament.stagePickIdx) or 0
-            local spRef = main.t_selectableStages[spIdx]
+            local spRef = f_tournamentStagePickRef(spIdx)
             local stg = motif.select_info and motif.select_info.stage or nil
+            -- Module mode takes the ART settings (pos offset, scale, window,
+            -- layerno) from the hardcoded profile, so it is independent of the
+            -- loaded screenpack; the motif is still the source of the label
+            -- text. Screenpack mode reads the motif, as it should.
+            local stgArt = stg
+            if f_useModuleStageBg() then
+                stgArt = f_stageModuleStageTable() or stg
+            end
             local dY3 = (30)
+            -- STAGE STYLE from the NATIVE stage selector (Select Options writes
+            -- the style into the stage module's public API; we never read its
+            -- config file). "classic" is the plain engine list = our box below.
+            -- While the config overlay is open the native list is drawn at
+            -- layer 0 so the menu stays in front (see the draw wrappers below).
+            local skipStageBox = false
+            if TOURNAMENT_STAGE_PREVIEW_DEBUG == true then
+                local sig = "BOX|" .. tostring(tournament and tournament.stageStep)
+                    .. "|" .. tostring(tournament and tournament.stageBoxRevealed)
+                    .. "|" .. tostring(tournament and tournament.overlayMenuOpen)
+                if sig ~= tournamentFlowDbgBoxLast then
+                    tournamentFlowDbgBoxLast = sig
+                    do local f = io.open("E:/D-Jogos/Ikemen/Ikemen Nightly/TOURNAMENT_FLOW_DEBUG.txt", "a")
+                       if f then f:write(sig .. "\n") f:close() end end
+                end
+            end
+            if not f_useModuleStageBg() then
+                local style = f_tournamentStageNativeStyle()
+                local api = rawget(_G, "stageCarouselConfig")
+                if style ~= nil then
+                    skipStageBox = true  -- start.f_stageMenu() paints the list
+                    local behind = (tournament and tournament.overlayMenuOpen) == true
+                    if behind and type(api) == "table" and type(api.previewDraw) == "function" then
+                        nativePreview = {api = api, style = style, behind = behind}
+                    end
+                end
+            end
             -- Stage box stays visible during Misc (live Module/Screenpack
             -- preview). Screenpack layerno handling parked: see
             -- f_drawScreenpackStageAnim.
-            local skipStageBox = false
-            if stg ~= nil and type(main.f_animPosDraw) == "function" then
+            if not skipStageBox and stgArt ~= nil and type(main.f_animPosDraw) == "function" then
                 -- Module: own MODULE_X/Y origin (+ MODULE_DX/DY).
                 -- Screenpack: origin (0,0)+dY3 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â motif AnimData already embeds
                 -- its system.def offset; adding stage.pos again pushes it off-screen.
@@ -19032,9 +19975,9 @@ end
                 end
                 if f_useModuleStageBg() then
                     f_drawStageBgModule("bg", px, py)
-                elseif stg.portrait and stg.portrait.bg then
+                elseif stgArt.portrait and stgArt.portrait.bg then
                     -- Layer-aware (misc open => layer 0, else motif layerno).
-                    f_drawScreenpackStageAnim(stg.portrait.bg.AnimData, stg.portrait.bg, mx, my, spRef)
+                    f_drawScreenpackStageAnim(stgArt.portrait.bg.AnimData, stgArt.portrait.bg, mx, my, spRef)
                 end
                 -- Sprites share the box origin (motif offset serves the
                 -- native composition and throws them off-screen here).
@@ -19045,60 +19988,116 @@ end
                             rx, ry = f_moduleStageBoxPos("random", dY3)
                         end
                         f_drawStageBgModule("random", rx, ry)
-                    elseif stg.portrait and stg.portrait.random then
+                    elseif stgArt.portrait and stgArt.portrait.random then
                         -- Layer-aware (misc open => layer 0, else motif layerno).
-                        f_drawScreenpackStageAnim(stg.portrait.random.AnimData, stg.portrait.random, mx, my, spRef)
+                        f_drawScreenpackStageAnim(stgArt.portrait.random.AnimData, stgArt.portrait.random, mx, my, spRef)
                     end
                 elseif spRef ~= nil and type(main.t_selStages) == "table"
                     and main.t_selStages[spRef] ~= nil then
-                    -- Materialize (first visit may hold an empty anim_data) +
-                    -- full-screen window: the native window clips away from
-                    -- its select-screen position (user-diagnosed).
+                    -- Materialize (first visit may hold an empty anim_data).
                     if type(main.f_materializeStagePortrait) == "function" then
                         pcall(main.f_materializeStagePortrait, spRef)
                     end
                     local stageAnim = main.t_selStages[spRef].anim_data
-if stageAnim ~= nil then
-    local motifLocalcoord = motif.info and motif.info.localcoord
-
-    -- Janela full-screen: a janela nativa recorta fora da posicao do select.
-    -- (localcoord, escala, facing e angulos NAO sao mexidos: o
-    -- f_materializeStagePortrait ja aplica os valores nativos por stage.)
-    if motifLocalcoord and type(animSetWindow) == "function" then
-        pcall(animSetWindow, stageAnim, 0, 0, motifLocalcoord[1], motifLocalcoord[2])
-    end
-
-    -- Stage portrait sprite: materialize leaves it at (0,0).
-    -- Module: 1280-space box origin + trims (all 1280 units now).
-    -- Screenpack: stage.pos + portrait.offset + dY3 (same as native start.lua).
-    local spriteDrawX, spriteDrawY
-    if f_useModuleStageBg() then
-        -- Same MODULE_DX/DY as box+random (they must move together);
-        -- STAGE_SPRITE_DX/DY stays as residual trim on top.
-        spriteDrawX = px + (tonumber(TOURNAMENT_STAGE_BG_MODULE_DX) or 0)
-            + (tonumber(TOURNAMENT_STAGE_SPRITE_DX) or 0)
-        spriteDrawY = py + (tonumber(TOURNAMENT_STAGE_BG_MODULE_DY) or 0)
-            + (tonumber(TOURNAMENT_STAGE_SPRITE_DY) or 0)
-    else
-        local stagePosition = stg.pos or {0, 0}
-        local portraitOffset = (stg.portrait and stg.portrait.offset) or {0, 0}
-        spriteDrawX = (tonumber(stagePosition[1]) or 0) + (tonumber(portraitOffset[1]) or 0)
-        spriteDrawY = (tonumber(stagePosition[2]) or 0) + (tonumber(portraitOffset[2]) or 0)
-            + dY3
-    end
-
-    -- Layer-aware (misc open => layer 0, else motif layerno).
-    f_drawScreenpackStageAnim(stageAnim, stg.portrait, spriteDrawX, spriteDrawY, spRef, true)
-end
+                    if stageAnim ~= nil then
+                        -- Stage portrait sprite: materialize leaves it at (0,0).
+                        -- Module: profile box origin + the module trims (all in
+                        -- the fixed 1280 reference space).
+                        -- Screenpack: stage.pos + portrait.offset + dY3 (same
+                        -- as native start.lua).
+                        local spriteDrawX, spriteDrawY
+                        if f_useModuleStageBg() then
+                            -- Same MODULE_DX/DY as box+random (they must move
+                            -- together); STAGE_SPRITE_DX/DY is residual trim.
+                            spriteDrawX = px + (tonumber(TOURNAMENT_STAGE_BG_MODULE_DX) or 0)
+                                + (tonumber(TOURNAMENT_STAGE_SPRITE_DX) or 0)
+                            spriteDrawY = py + (tonumber(TOURNAMENT_STAGE_BG_MODULE_DY) or 0)
+                                + (tonumber(TOURNAMENT_STAGE_SPRITE_DY) or 0)
+                        else
+                            local stagePosition = stgArt.pos or {0, 0}
+                            local portraitOffset = (stgArt.portrait and stgArt.portrait.offset) or {0, 0}
+                            spriteDrawX = (tonumber(stagePosition[1]) or 0) + (tonumber(portraitOffset[1]) or 0)
+                            spriteDrawY = (tonumber(stagePosition[2]) or 0) + (tonumber(portraitOffset[2]) or 0)
+                                + dY3
+                        end
+                        -- Everything else (layerno, localcoord, scale, WINDOW
+                        -- clipping + the Module FOLLOW_BOX shift, and handing
+                        -- the values back for the native select) lives in
+                        -- f_drawScreenpackStageAnim, so it stays consistent
+                        -- wherever stage art is drawn.
+                        f_drawScreenpackStageAnim(stageAnim, stgArt.portrait,
+                            spriteDrawX, spriteDrawY, spRef, true)
+                    end
                 end
             end
+            -- STAGE SLOT INDICATOR (Nightly): the native select draws
+            -- motif.select_info.stage.portrait.slot above the box when the
+            -- current SLOT has more than one stage. Mirror that gate here so
+            -- the player can see that D/W cycle members of this slot.
             if not skipStageBox then
-            local stxt = (stg.random and stg.random.text) or "RANDOM"
+                local slots = (type(main) == "table") and main.t_selectableStageSlots or nil
+                local group = (type(slots) == "table") and slots[spIdx] or nil
+                local pr = motif and motif.select_info and motif.select_info.stage
+                    and motif.select_info.stage.portrait or nil
+                local sb = (type(pr) == "table") and pr.slot or nil
+                local slotAnim = (type(sb) == "table") and (sb.AnimData or sb.anim) or nil
+                if slotAnim ~= nil and type(group) == "table" and type(group.available) == "table"
+                    and #group.available > 1 and type(main.f_animPosDraw) == "function" then
+                    -- Offsets are MODULE only: Screenpack mode always uses 0.
+                    local sdx, sdy = 0, 0
+                    if f_useModuleStageBg() then
+                        local boxOx = tonumber(tournament and tournament.stageBoxOffsetX) or 0
+                        local boxOy = tonumber(tournament and tournament.stageBoxOffsetY) or 0
+                        sdx = tonumber(tournament and tournament.stageSlotOffsetX)
+                        if sdx == nil then sdx = tonumber(TOURNAMENT_STAGE_SLOT_ANIM_DX) or 0 end
+                        sdy = tonumber(tournament and tournament.stageSlotOffsetY)
+                        if sdy == nil then sdy = tonumber(TOURNAMENT_STAGE_SLOT_ANIM_DY) or 0 end
+                        sdx = sdx + boxOx
+                        sdy = sdy + boxOy
+                    end
+                    -- The config overlay is layer 0: drop the slot art to 0
+                    -- for this frame too, then hand the motif layer back.
+                    local miscOpen = (type(tournament) == "table" and tournament.overlayMenuOpen == true)
+                    local nativeLayer = tonumber(sb.layerno)
+                    if miscOpen and nativeLayer ~= nil and type(animSetLayerno) == "function" then
+                        pcall(animSetLayerno, slotAnim, 0)
+                    end
+                    pcall(main.f_animPosDraw, slotAnim, sdx, dY3 + sdy)
+                    if miscOpen and nativeLayer ~= nil and type(animSetLayerno) == "function" then
+                        pcall(animSetLayerno, slotAnim, nativeLayer)
+                    end
+                end
+                if TOURNAMENT_STAGE_SLOT_DEBUG == true then
+                    local sig = table.concat({
+                        tostring(spIdx), tostring(type(slots) == "table" and #slots or -1),
+                        tostring(type(group) == "table" and type(group.available) == "table" and #group.available or -1),
+                        tostring(sb ~= nil), tostring(slotAnim ~= nil),
+                    }, "|")
+                    if sig ~= tournamentStageSlotDbgLast then
+                        tournamentStageSlotDbgLast = sig
+                        local dbg = io.open("TOURNAMENT_STAGE_SLOT_DEBUG.txt", "a")
+                        if dbg then
+                            dbg:write("idx=" .. tostring(spIdx) .. " slots=" .. tostring(type(slots) == "table" and #slots or -1)
+                                .. " members=" .. tostring(type(group) == "table" and type(group.available) == "table" and #group.available or -1)
+                                .. " group.slot=" .. tostring(type(group) == "table" and group.slot or -1)
+                                .. " slotBlock=" .. tostring(sb ~= nil)
+                                .. " anim=" .. tostring(slotAnim ~= nil) .. "\n")
+                            dbg:close()
+                        end
+                    end
+                end
+            end
+            do
+            -- Module mode labels come from the profile too (a screenpack that
+            -- reworded select.stage.text must not change the bracket).
+            local stgTxt = stgArt
+            local stxt = (stgTxt and stgTxt.random and stgTxt.random.text) or "RANDOM"
+            if tournament and tournament.stagePickRef ~= nil then spRef = tournament.stagePickRef end
             if spIdx ~= 0 and spRef ~= nil
                 and type(main.t_selStages) == "table"
                 and main.t_selStages[spRef] ~= nil then
-                if type(main.f_formatBySpec) == "function" and stg.text then
-                    local ok, t = pcall(main.f_formatBySpec, stg.text,
+                if type(main.f_formatBySpec) == "function" and stgTxt and stgTxt.text then
+                    local ok, t = pcall(main.f_formatBySpec, stgTxt.text,
                         {i = spIdx, s = main.t_selStages[spRef].name})
                     if ok and t then stxt = t end
                 elseif main.t_selStages[spRef].name then
@@ -19118,13 +20117,31 @@ end
             textImgSetScale(stageNameTxt, NEXTMATCH_ID_SCALE, NEXTMATCH_ID_SCALE)
             textImgSetColor(stageNameTxt, unpack(NEXTMATCH_ID_COLOR))
             textImgSetText(stageNameTxt, stxt)
-            textImgSetPos(stageNameTxt, (tonumber(TOURNAMENT_STAGE_NAME_X) or 160), (tonumber(TOURNAMENT_STAGE_NAME_Y) or 210) + dY3)
-            textImgDraw(stageNameTxt)
+            local _nameOx, _nameOy = 0, 0
+            if f_useModuleStageBg() then
+                _nameOx = tonumber(tournament and tournament.stageNameOffsetX) or 0
+                _nameOy = tonumber(tournament and tournament.stageNameOffsetY) or 0
+            end
+            textImgSetPos(stageNameTxt, (tonumber(TOURNAMENT_STAGE_NAME_X) or 160) + _nameOx, (tonumber(TOURNAMENT_STAGE_NAME_Y) or 210) + dY3 + _nameOy)
             textImgSetText(stageTitleTxt, NEXTMATCH_STAGE_TITLE_TEXT)
             textImgSetPos(stageTitleTxt, (tonumber(TOURNAMENT_STAGE_TITLE_X) or 160), (tonumber(TOURNAMENT_STAGE_TITLE_Y) or 200) + dY3)
-            textImgDraw(stageTitleTxt)
+            -- Native art sits on layer 2; the module label must be above it
+            -- (2) when no menu is open, and below the menu (0) otherwise.
+            local nameLayer = (tournament and tournament.overlayMenuOpen) and 0 or 2
+            if type(textImgSetLayerno) == "function" then
+                pcall(textImgSetLayerno, stageNameTxt, nameLayer)
+                -- "Stage Select:" is a label, not the chosen name: keep it on
+                -- layer 0 so the native list paints over it.
+                pcall(textImgSetLayerno, stageTitleTxt, 0)
             end
-            end -- not skipStageBox (stage name/title)
+            textImgDraw(stageNameTxt)
+            textImgDraw(stageTitleTxt)
+            if type(textImgSetLayerno) == "function" then
+                pcall(textImgSetLayerno, stageNameTxt, 0)
+                pcall(textImgSetLayerno, stageTitleTxt, 0)
+            end
+            end
+            end -- stage name/title
         end
         -- Logo + counters block (not on the champions screen).
         if not championMode then
@@ -19271,6 +20288,20 @@ end
                 textImgSetPos(tournamentBracketSubtitleTxt, (tonumber(TOURNAMENT_SUBTITLE_X) or 160), (tonumber(TOURNAMENT_SUBTITLE_Y) or 80))
                 textImgDraw(tournamentBracketSubtitleTxt)
             end
+            -- Native stage list LAST: it covers the bracket texts above but
+            -- stays behind the config menu (which is drawn after this frame).
+            if nativePreview ~= nil then
+                if TOURNAMENT_STAGE_PREVIEW_DEBUG == true then
+                    local sig = "CALL|" .. tostring(nativePreview.behind)
+                    if sig ~= tournamentFlowDbgCallLast then
+                        tournamentFlowDbgCallLast = sig
+                        do local f = io.open("E:/D-Jogos/Ikemen/Ikemen Nightly/TOURNAMENT_FLOW_DEBUG.txt", "a")
+                           if f then f:write(sig .. "\n") f:close() end end
+                    end
+                end
+                pcall(f_tournamentDrawNativeStagePreview, nativePreview.style,
+                    nativePreview.api, nativePreview.behind)
+            end
             -- Remaining/Eliminated removed (always off).
         end
         -- Hints + stage name last: in front of everything (incl. the vs overlay)
@@ -19330,6 +20361,15 @@ local function f_showBracketOrExit(bracket, size, round, championMode, p1Ref, th
         championMode = championMode, p1Ref = p1Ref,
         thirdPlaceFocus = thirdPlaceFocus, playerAlive = playerAlive,
     }
+    -- Advance gate: a confirm/START press HELD from the previous screen
+    -- (keyboard or joystick) must not advance this bracket view. The loop
+    -- clears the gate as soon as the press is released; the next advance
+    -- then needs a fresh press. Entry edges already start with prevVal=true,
+    -- but the physical joystick read (f_joystickCmdDown through
+    -- f_checkConfirmInput's fallback) can still be high on frame 1, and a
+    -- held press across screens used to skip straight to the next match.
+    tournament.advanceGateHeld = (type(f_advanceHeldDown) == "function"
+        and f_advanceHeldDown()) or false
     -- UNIQUE PALETTES as soon as the bracket is shown (NEW or LOAD).
     -- Sync stamps first so LOAD does not paint ACT 1 everywhere for one frame.
     if type(f_syncBracketParticipantPals) == "function" then
@@ -19488,16 +20528,19 @@ local function f_simulateCpuOnlyMatch(participantA, participantB)
     local charPathA = f_participantPath(participantA)
     local charPathB = f_participantPath(participantB)
     if not tournament.watchCpuFights then
+        -- Skip: advance at once (the press already confirmed on the bracket;
+        -- a quick black flash is the expected feedback). The held press must
+        -- NOT block here: the next bracket view's advance gate
+        -- (f_showBracketOrExit) stops it leaking into the next match, and one
+        -- more advance needs a release + fresh press (keyboard or joystick).
         return (math.random(2) == 1) and participantA or participantB
     end
     -- Stage from the bracket picker (same as human path, 0/nil = random).
     local stagePick = nil
     do
         local idx = tonumber(tournament.stagePickIdx) or 0
-        if idx ~= 0 and type(main.t_selectableStages) == "table" then
-            local ref = main.t_selectableStages[idx]
-            if ref ~= nil then stagePick = ref end
-        end
+        local ref = f_tournamentStageFightRef(idx)
+        if ref ~= nil then stagePick = ref end
     end
     f_waitForRelease()
     local savedP1Selected = nil
@@ -19545,6 +20588,8 @@ local function f_simulateCpuOnlyMatch(participantA, participantB)
     local pal1 = f_cpuTeamPals(idA, #team1)
     local pal2 = f_cpuTeamPals(idB, #team2)
     
+    local _savedStageMenu1 = (type(main) == "table") and main.stageMenu or nil
+    if type(main) == "table" and stagePick ~= nil then main.stageMenu = false end
     local p1Won = f_launchFightWithTournamentBgm{
         p1char = team1, p1numchars = #team1, p1teammode = tm,
         p1pal = pal1,  -- <--- NUMBER!
@@ -19557,6 +20602,7 @@ local function f_simulateCpuOnlyMatch(participantA, participantB)
         continue = false, gameSpeed = tournament.cpuSpeedMultiplier,
         p1rounds = tournament.rounds, p2rounds = tournament.rounds,
     }
+    if type(main) == "table" then main.stageMenu = _savedStageMenu1 end
     
     -- ... rest of the code ...
     
@@ -19874,7 +20920,7 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
             format = function(v)
                 if v == 1 then return "Module" end
                 if v == 2 then return "Module 2" end
-                return "Screenpack Original"
+                return "Screenpack"
             end,
             apply = function(v)
                 tournament.portraitBgSprite = v
@@ -19930,8 +20976,8 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
             end,
         },
         {
-            label = "STAGE SELECT PORTRAIT BG:",
-            options = {"Module", "Screenpack Original"},
+            label = "SELECT PORTRAIT BG:",
+            options = {"Module", "Screenpack"},
             idx = (tournament.stagePortraitBg == "Module") and 1 or 2,
             format = function(v) return v end,
             apply = function(v)
@@ -19939,7 +20985,7 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
             end,
         },
         {
-            label = "STAGE PORTRAIT SCALE:",
+            label = "PORTRAIT SCALE:",
             -- 0.01..5.00 step 0.01 (hold LEFT/RIGHT: loop edges repeat).
             -- Multiplier over the motif/module BASE (final = base × this).
             -- 1.00 = original size; never treated as absolute scale.
@@ -20024,12 +21070,14 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
 
     -- Split: Visual tab (no music rows) + Visual+ tab (from SHOW ANIMATED
     -- PORTRAITS on) + Music tab (4 tracks + 4 volumes).
-    local visualItems, visualPlusItems, musicItems = {}, {}, {}
+    local visualItems, visualPlusItems, musicItems, stageItems = {}, {}, {}, {}
     local seenVisualPlus = false
     local joystickItem = nil
     for _, it in ipairs(allMiscItems) do
         local lb = tostring(it.label or "")
-        if lb:find("MUSIC:") or lb:find("VOLUME:") then
+        if lb == "SELECT PORTRAIT BG:" or lb == "PORTRAIT SCALE:" then
+            stageItems[#stageItems + 1] = it
+        elseif lb:find("MUSIC:") or lb:find("VOLUME:") then
             musicItems[#musicItems + 1] = it
         elseif lb == "JOYSTICK BUTTON ICONS:" then
             joystickItem = it  -- re-anchored first on Visual+ below
@@ -20068,12 +21116,34 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
         table.insert(visualPlusItems, f_floatItem("CONFIG HINT POS X:", "configHintX", defMiscX))
         table.insert(visualPlusItems, f_floatItem("CONFIG HINT POS Y:", "configHintY", defMiscY))
     end
+    -- STAGE SLOT OFFSET X/Y: same float-row mechanism as CONFIG HINT POS.
+    do
+        local function f_stageFloatItem(label, field)
+            return {
+                label = label, options = {0}, idx = 1,
+                format = function()
+                    local v = tonumber(tournament and tournament[field]) or 0
+                    return string.format("%d", math.floor(v + 0.5))
+                end,
+                apply = function() end,
+                isFloatValue = true, floatField = field, floatDefault = 0,
+                floatMin = -200, floatMax = 200,
+            }
+        end
+        table.insert(stageItems, f_stageFloatItem("OFFSET X (MODULE ONLY):", "stageBoxOffsetX"))
+        table.insert(stageItems, f_stageFloatItem("OFFSET Y (MODULE ONLY):", "stageBoxOffsetY"))
+        table.insert(stageItems, f_stageFloatItem("NAME OFFSET X (MODULE ONLY):", "stageNameOffsetX"))
+        table.insert(stageItems, f_stageFloatItem("NAME OFFSET Y (MODULE ONLY):", "stageNameOffsetY"))
+        table.insert(stageItems, f_stageFloatItem("SLOT OFFSET X (MODULE ONLY):", "stageSlotOffsetX"))
+        table.insert(stageItems, f_stageFloatItem("SLOT OFFSET Y (MODULE ONLY):", "stageSlotOffsetY"))
+    end
     -- SHOW REMAINING/ELIMINATED removed (always off).
     local tabs = {
         { name = "Save/Load", list = nil, isSaveTab = true },
         { name = "Basic Settings", list = basicItems },
         { name = "Visual Settings", list = visualItems },
         { name = "Visual Settings +", list = visualPlusItems },
+        { name = "Stage Settings", list = stageItems },
         { name = "Music Settings", list = musicItems },
     }
     -- Save tab rows: Mode (Save/Load) + Slot (0..50, 0 = auto-save load).
@@ -20361,7 +21431,7 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
     textImgSetColor(scaleHintTxt, 255, 80, 80)
     textImgSetPos(scaleHintTxt, MENU_CONFIG.hint.posX, MENU_CONFIG.hint.posY - 22)
     textImgSetScale(scaleHintTxt, MENU_CONFIG.hint.scaleX, MENU_CONFIG.hint.scaleY)
-    textImgSetText(scaleHintTxt, "Only for Screenpack Original Background!")
+    textImgSetText(scaleHintTxt, "Only for Screenpack Background!")
     local scaleHintTxt2 = textImgNew()
     textImgSetFont(scaleHintTxt2, minhaFonte); textImgSetBank(scaleHintTxt2, menuFontBank)
     textImgSetAlign(scaleHintTxt2, 0)
@@ -20468,7 +21538,7 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
             local itH = items[cursor]
             if itH ~= nil and itH.isTabHeader then
                 tabIdx = tabIdx - 1
-                if tabIdx < 1 then tabIdx = 5 end
+                if tabIdx < 1 then tabIdx = #tabs end
                 items = tabs[tabIdx].list
                 cursor = 1
                 scrollTop = 1
@@ -20482,8 +21552,10 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
                 local v = tonumber(tournament[it.floatField])
                 if v == nil then v = tonumber(it.floatDefault) or 0 end
                 v = v - 1
-                if v < -50 then v = -50 end
-                if v > 400 then v = 400 end
+                local vmin = tonumber(it.floatMin) or -50
+                local vmax = tonumber(it.floatMax) or 400
+                if v < vmin then v = vmin end
+                if v > vmax then v = vmax end
                 tournament[it.floatField] = v
                 if type(f_markTournamentConfigDirty) == "function" then f_markTournamentConfigDirty() end
                 sndMove()
@@ -20499,7 +21571,7 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
             local itH2 = items[cursor]
             if itH2 ~= nil and itH2.isTabHeader then
                 tabIdx = tabIdx + 1
-                if tabIdx > 5 then tabIdx = 1 end
+                if tabIdx > #tabs then tabIdx = 1 end
                 items = tabs[tabIdx].list
                 cursor = 1
                 scrollTop = 1
@@ -20513,8 +21585,10 @@ f_miscSettingsMenu = function(returnMusic, drawBehind, saveCtx)
                 local v = tonumber(tournament[it.floatField])
                 if v == nil then v = tonumber(it.floatDefault) or 0 end
                 v = v + 1
-                if v < -50 then v = -50 end
-                if v > 400 then v = 400 end
+                local vmin = tonumber(it.floatMin) or -50
+                local vmax = tonumber(it.floatMax) or 400
+                if v < vmin then v = vmin end
+                if v > vmax then v = vmax end
                 tournament[it.floatField] = v
                 if type(f_markTournamentConfigDirty) == "function" then f_markTournamentConfigDirty() end
                 sndMove()
@@ -21170,7 +22244,8 @@ end
 
 
 f_tournamentOptionsMenu = function(isLoadMenu, startPage)
-    local sizeOptions = {4, 8, 16, 32, 64, 128}
+    local sizeOptions = {}
+    for v = 4, 128 do sizeOptions[#sizeOptions + 1] = v end
     local speedOptions = {1, 2, 3, 4, 5, 6, 7, 8, 9}
     -- Rounds to Win (1..10), same meaning as Options.Match.Wins.
     -- Only writes tournament.rounds; does NOT change game Options.Match.Wins.
@@ -21871,8 +22946,8 @@ end
         },
         {
             page = 1,
-            label = "STAGE SELECT PORTRAIT BG:",
-            options = {"Module", "Screenpack Original"},
+            label = "SELECT PORTRAIT BG:",
+            options = {"Module", "Screenpack"},
             idx = (tournament.stagePortraitBg == "Module") and 1 or 2,
             format = function(v) return v end,
             apply = function(v)
@@ -22531,10 +23606,15 @@ local labelTxts, valueTxts = {}, {}
       end
       local onTeamSetup = (cursorItem ~= nil)
           and ((cursorItem._en or cursorItem.label) == "TEAM SETUP:")
+      local onTournamentSize = (cursorItem ~= nil)
+          and ((cursorItem._en or cursorItem.label) == "TOURNAMENT SIZE:")
       if page >= 3 and onTeamSetup
           and type(f_teamSetupAvailable) == "function" and not f_teamSetupAvailable()
           and type(f_teamSetupUnavailableReason) == "function" then
           textImgSetText(hintTxt, f_teamSetupUnavailableReason())
+          textImgSetColor(hintTxt, 255, 80, 80)
+      elseif page >= 3 and onTournamentSize then
+          textImgSetText(hintTxt, "Standard sizes (power of two): 4, 8, 16, 32, 64, 128. Other sizes will use byes.")
           textImgSetColor(hintTxt, 255, 80, 80)
       elseif page == 2 and hasSave and not saveValid then
            local nMiss = (type(saveMissing) == "table") and #saveMissing or 0
@@ -22563,7 +23643,7 @@ local labelTxts, valueTxts = {}, {}
          textImgSetText(hintTxt, "WARNING: NOT ENOUGH CHARACTERS! (Need " .. totalParticipants .. " | Have " .. maxCharsAvailable .. ")")
          textImgSetColor(hintTxt, 255, 80, 80)
       elseif page >= 3 and is128NotAvailable then
-         if tournament and tostring(tournament.screenMode or ""):upper() == "SD" then
+         if tonumber(tournament.size) == 128 and tournament and tostring(tournament.screenMode or ""):upper() == "SD" then
              textImgSetText(hintTxt, "128 slots not available for this current resolution")
          else
              textImgSetText(hintTxt, "Not available in the current resolution")
@@ -23036,9 +24116,30 @@ end
 -- =====================================================================
 -- INICIALIZA ESTRUTURA DAS RODADAS
 -- =====================================================================
+-- BYES (non-power-of-two sizes): a round-1 match with exactly one fighter is
+-- won by that fighter; he advances to round 2 right away (no fight played).
+local function f_resolveBracketByes(bracket)
+    if type(bracket) ~= "table" or type(bracket.rounds) ~= "table" then return end
+    local r1 = bracket.rounds[1]
+    local r2 = bracket.rounds[2]
+    if type(r1) ~= "table" or type(r2) ~= "table" then return end
+    for _, side in ipairs({ "left", "right" }) do
+        for i, m in ipairs(r1[side] or {}) do
+            if type(m) == "table" and m.winner == nil
+                and ((m.a == nil) ~= (m.b == nil)) then
+                m.winner = m.a or m.b
+                local targetMatch = (type(r2[side]) == "table") and r2[side][math.ceil(i / 2)] or nil
+                if targetMatch then targetMatch[(i % 2 == 1) and "a" or "b"] = m.winner end
+            end
+        end
+    end
+end
+
 local function f_initAllRounds(bracket, size)
     local totalRounds = f_getPlayerMatchCount(size)
-    local currentMatchesPerSide = size / 4
+    local paddedSize = 4
+    while paddedSize < (tonumber(size) or 4) do paddedSize = paddedSize * 2 end
+    local currentMatchesPerSide = paddedSize / 4
     for r = 2, totalRounds do
         if r == totalRounds then
             bracket.rounds[r] = { left = { { a = nil, b = nil, winner = nil } }, right = {} }
@@ -24082,7 +25183,7 @@ function f_enforceBracketPaletteUniqueness(bracket)
         wipe(tournamentPortraitPalEntry)
         wipe(tournamentPortraitPlaced)
         wipe(tournamentPortraitPalDbg)
-        wipe(tournamentPortraitLastAnim)
+        wipe(tournamentPortraitLastAnim); wipe(tournamentPortraitLastAnimChar)
         if type(tournament) == "table" then wipe(tournament.portraitCache) end
         wipe(tournamentAnimatedPortraitCache)
         wipe(tournamentNextPortraitCache)
@@ -24149,11 +25250,14 @@ end
 
 f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
     local p1Ref = nil
+    -- A new run never inherits the side inversion chosen in a previous one.
+    if tournament then tournament.fightSide = "Bracket" end
     -- Seeding ESC re-entry: the edit track is already playing; carry its
     -- file so the NEW-start and build replays below can skip it (same-file
     -- replay would restart the song). Fresh runs always clear this.
     if tournament then tournament.keepMusicFile = (keepMusic and TournamentSetMusic) or nil end
     tournament.stagePickIdx = nil  -- bracket stage picker restarts at random
+    tournament.stagePickRef = nil  -- avoid stale ref from a previous run
     local isLoad = forceLoad or false
     local savedData = nil
     if isLoad then
@@ -24213,6 +25317,7 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
     tournamentPortraitPalEntry = {}
     tournamentPortraitPalDbg = {}
     tournamentPortraitLastAnim = {}  -- keyed by participant id, ids restart per tournament
+tournamentPortraitLastAnimChar = {}  -- char path of the anim above
     tournamentPortraitCellPathDbg = {}
     cellDataCache = {}
     tournamentAnimatedPortraitCache = {}
@@ -24229,6 +25334,7 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
 
     local bracket = nil
     local size = tournament.size
+    size = math.max(4, math.min(128, math.floor(tonumber(size) or 64)))
     local R = f_getPlayerMatchCount(size)
     local startRound = 1
     local playerAlive = true
@@ -24236,6 +25342,8 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
 
     if isLoad and savedData then
         size = savedData.size or tournament.size
+        tournament.size = size
+        size = math.max(4, math.min(128, math.floor(tonumber(size) or 64)))
         tournament.size = size
         R = f_getPlayerMatchCount(size)
         startRound = savedData.roundNum or 1
@@ -25688,7 +26796,13 @@ f_tournamentRun = function(forceLoad, skipSetup, keepMusic)
         end
         for _, p in ipairs(participants) do f_loadCharPortrait(p) end
 
-        local half = size / 2
+        -- Padded size: next power of two >= size; the gap becomes byes
+        -- (round-1 matches with a single fighter, resolved in the run loop).
+        local paddedSize = 4
+        while paddedSize < size do paddedSize = paddedSize * 2 end
+        local byeCount = paddedSize - size
+        local halfMatches = paddedSize / 4
+        local half = paddedSize / 2
 local function toMatches(list)
     local m = {}
     for i = 1, #list / 2 do
@@ -25702,12 +26816,29 @@ local function toMatches(list)
     end
     return m
 end
-        local leftList, rightList = {}, {}
-        for i = 1, half do leftList[i] = participants[i] end
-        for i = 1, half do rightList[i] = participants[half + i] end
+        local leftByes = math.floor(byeCount / 2)
+        local rightByes = byeCount - leftByes
+        local leftMatches, rightMatches = {}, {}
+        local pIdx = 1
+        local function emitReal(dst, n)
+            for _ = 1, n do
+                dst[#dst + 1] = { a = participants[pIdx], b = participants[pIdx + 1], winner = nil }
+                pIdx = pIdx + 2
+            end
+        end
+        local function emitByes(dst, n)
+            for _ = 1, n do
+                dst[#dst + 1] = { a = participants[pIdx], winner = nil }  -- b = nil (bye)
+                pIdx = pIdx + 1
+            end
+        end
+        emitReal(leftMatches, halfMatches - leftByes)
+        emitByes(leftMatches, leftByes)
+        emitReal(rightMatches, halfMatches - rightByes)
+        emitByes(rightMatches, rightByes)
 
         bracket = {
-            rounds = { [1] = { left = toMatches(leftList), right = toMatches(rightList) } },
+            rounds = { [1] = { left = leftMatches, right = rightMatches } },
             final = nil, champion = nil, eliminated = {},
             thirdPlaceMatch = { a = nil, b = nil, winner = nil },
             thirdPlaceWinner = nil,
@@ -25785,6 +26916,7 @@ local function f_restartTournament()
     tournamentPortraitPalEntry = {}
     tournamentPortraitPalDbg = {}
     tournamentPortraitLastAnim = {}  -- keyed by participant id, ids restart per tournament
+tournamentPortraitLastAnimChar = {}  -- char path of the anim above
     tournamentPortraitCellPathDbg = {}
     tournamentAnimatedPortraitCache = {}
     tournamentAnimatedSffCache = {}
@@ -25904,23 +27036,26 @@ end
 -- RESOLVE MATCH INLINE (FIXED - PALETAS CORRETAS)
 -- =====================================================================
 local function resolveMatchInline(m, isFinal, skipElimination)
+    -- Each match starts from the default side (Bracket): the "Inverted" choice
+    -- made in a previous match must NOT carry over to other matches/tournaments.
+    if type(tournament) == "table" then tournament.fightSide = "Bracket" end
     -- Stage from the bracket picker (tournament.stagePickIdx, 0/nil = random).
     local stagePick = nil
     do
         local idx = tonumber(tournament.stagePickIdx) or 0
-        if idx ~= 0 and type(main) == "table" and type(main.t_selectableStages) == "table" then
-            local ref = main.t_selectableStages[idx]
-            if ref ~= nil then
-                stagePick = ref
-            end
-        end
+        local ref = f_tournamentStageFightRef(idx)
+        if ref ~= nil then stagePick = ref end
     end
-    -- A load can arrive here while ENTER/START is still held. The normal
-    -- f_waitForRelease() has no draw callback here, so its blocking loop
-    -- repeatedly refreshes an undrawn frame (black screen) until the key is
-    -- released. The post-load guard already consumes that held input in the
-    -- bracket loop; skip this second, blocking wait while that guard is armed.
-    f_waitForRelease()
+    -- The advance press that opened this match may still be held. Do NOT
+    -- block waiting for its release here: that loop refreshed undrawn frames
+    -- and blacked out the screen while the key stayed down. Instead, latch
+    -- the advance gate so the NEXT bracket view ignores the held press until
+    -- it is released (keyboard + joystick); advancing again then needs a
+    -- fresh press. The fight that starts now is unaffected.
+    if type(f_advanceHeldDown) == "function" then
+        local okH, heldH = pcall(f_advanceHeldDown)
+        if okH and heldH then tournament.advanceGateHeld = true end
+    end
 local aIsHuman = f_isPlayerParticipant(m.a)
 local bIsHuman = f_isPlayerParticipant(m.b)
 local involvesPlayer = aIsHuman or bIsHuman
@@ -26119,7 +27254,10 @@ local tm = tournament.teamMode or "single"
             tournament.fightTeamTurnsAI = (tonumber(tournament.difficulty) or 5)
             fightArgs.lua = "if f_tournamentTeamTurnsControl then f_tournamentTeamTurnsControl() end"
         end
+        local _savedStageMenu2 = (type(main) == "table") and main.stageMenu or nil
+        if type(main) == "table" and stagePick ~= nil then main.stageMenu = false end
         local ok = f_launchFightWithTournamentBgm(fightArgs)
+        if type(main) == "table" then main.stageMenu = _savedStageMenu2 end
         f_restoreFightInputSlots(inputSwapSaved)
         if type(tournament) == "table" then
             tournament.pvcpuLock = nil
@@ -26275,6 +27413,7 @@ end
             and bracket.thirdPlaceMatch and bracket.thirdPlaceMatch.winner == nil
 
         if not f_showBracketOrExit(bracket, size, roundNum, false, p1Ref, willShowThirdPlace, playerAlive) then return nil end
+        if roundNum == 1 then f_resolveBracketByes(bracket) end
         isFirstLoadMatch = false
 
         local roundData = bracket.rounds[roundNum]
